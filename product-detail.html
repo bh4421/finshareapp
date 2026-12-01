@@ -173,6 +173,37 @@
             color: #475569;
             line-height: 1.6;
         }
+        .desc-paragraph {
+            font-size: 13.5px;
+            color: #475569;
+            line-height: 1.6;
+            margin-bottom: 10px;
+        }
+        .desc-paragraph:last-child {
+            margin-bottom: 0;
+        }
+        .desc-subhead {
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #0f172a;
+            margin: 12px 0 6px;
+        }
+        .desc-subhead:first-child {
+            margin-top: 0;
+        }
+        .desc-steps-list {
+            padding-left: 18px;
+            font-size: 13.5px;
+            color: #475569;
+            line-height: 1.6;
+            margin-top: 4px;
+        }
+        .desc-steps-list li {
+            margin-bottom: 7px;
+        }
+        .desc-steps-list li:last-child {
+            margin-bottom: 0;
+        }
         .terms-list {
             padding-left: 18px;
             font-size: 13.5px;
@@ -370,7 +401,7 @@
 
             <section class="section-card" id="detailOverviewCard">
                 <h3 class="section-title">Product Details</h3>
-                <p class="body-copy" id="detailDescription"></p>
+                <div class="body-copy" id="detailDescription"></div>
             </section>
 
             <section class="section-card">
@@ -597,16 +628,65 @@
             `;
         }
 
+        function formatDescriptionHTML(rawDesc) {
+            let text = String(rawDesc || "").trim();
+            if (!text) return "";
+
+            text = text
+                .replace(/^product\s*(overview|details)\s*[:\-]?\s*/i, "")
+                .replace(/\s+(How\s+It\s+Works)\s*[:\-]?\s*/gi, "\n$1\n")
+                .replace(/\s+(\d+\.\s+)/g, "\n$1");
+
+            const lines = text
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean);
+
+            let html = "";
+            let stepItems = [];
+
+            const flushSteps = () => {
+                if (stepItems.length) {
+                    html += `<ol class="desc-steps-list">${stepItems.map((s) => `<li>${escapeAttr(s)}</li>`).join("")}</ol>`;
+                    stepItems = [];
+                }
+            };
+
+            lines.forEach((line) => {
+                if (/^\d+\.\s+/.test(line)) {
+                    stepItems.push(line.replace(/^\d+\.\s+/, ""));
+                } else {
+                    flushSteps();
+                    if (/^(how\s+it\s+works|step\s+by\s+step\s+process|key\s+highlights)\s*[:\-]?$/i.test(line)) {
+                        html += `<div class="desc-subhead">${escapeAttr(line.replace(/[:\-]+$/, ""))}</div>`;
+                    } else {
+                        html += `<p class="desc-paragraph">${escapeAttr(line)}</p>`;
+                    }
+                }
+            });
+
+            flushSteps();
+            return html;
+        }
+
         function normalizeTermsList(terms) {
+            let rawList = [];
             if (Array.isArray(terms) && terms.length) {
-                return terms.map((t) => String(t).trim()).filter(Boolean);
+                rawList = terms.map((t) => String(t).trim());
+            } else if (typeof terms === "string" && terms.trim()) {
+                rawList = terms
+                    .split(/\r?\n|•|\|/)
+                    .map((t) => t.trim());
             }
-            if (typeof terms === "string" && terms.trim()) {
-                return terms
-                    .split(/\n|•|\|/)
-                    .map((t) => t.trim())
-                    .filter(Boolean);
+
+            const cleaned = rawList
+                .map((t) => t.replace(/^[-*•]\s*/, "").trim())
+                .filter((t) => t && !/^terms\s*(&|and)\s*conditions\s*[:\-]?$/i.test(t));
+
+            if (cleaned.length) {
+                return cleaned;
             }
+
             return [
                 "Referred user ko link se sign up karke offer steps complete karne honge.",
                 "Tracking verify hone ke baad earning aapke wallet mein update hogi."
@@ -729,7 +809,7 @@
             const descText = document.getElementById("detailDescription");
             const fullDesc = item.details || item.subtitle || "";
             if (fullDesc.trim()) {
-                descText.innerText = fullDesc;
+                descText.innerHTML = formatDescriptionHTML(fullDesc);
                 descCard.style.display = "block";
             } else {
                 descCard.style.display = "none";
