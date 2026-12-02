@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FinShare</title>
+    <title>Continue Offer - FinShare</title>
     <style>
         * {
             margin: 0;
@@ -31,8 +31,25 @@
             font-size: 20px;
             font-weight: 800;
             color: #0f172a;
-            margin-bottom: 16px;
-            min-height: 28px;
+            margin-bottom: 14px;
+        }
+        .banner-card {
+            background: linear-gradient(135deg, #fff7ed 0%, #eff6ff 100%);
+            border: 1px solid #dbeafe;
+            border-radius: 16px;
+            padding: 14px;
+            margin-bottom: 14px;
+        }
+        .banner-title {
+            font-size: 15px;
+            font-weight: 800;
+            color: #0f172a;
+            margin-bottom: 6px;
+        }
+        .banner-sub {
+            font-size: 12.5px;
+            color: #475569;
+            line-height: 1.45;
         }
         .partner-strip {
             background: #f8fafc;
@@ -127,7 +144,12 @@
 </head>
 <body>
     <div class="lead-shell">
-        <h1 class="offer-heading" id="goOfferTitle"></h1>
+        <h1 class="offer-heading" id="goOfferTitle">Offer</h1>
+
+        <div class="banner-card">
+            <div class="banner-title" id="goOfferSubtitle">Complete Your Application</div>
+            <div class="banner-sub" id="goOfferDesc">Apni details bhar kar aage badhein taaki aapka referral sahi partner ke saath track ho sake.</div>
+        </div>
 
         <div class="partner-strip" id="partnerRefBox"></div>
 
@@ -185,7 +207,7 @@
         const params = new URLSearchParams(window.location.search);
         const refUid = (params.get("ref") || "").trim();
         let pid = (params.get("pid") || "").trim();
-        const title = (params.get("title") || "").trim();
+        const title = (params.get("title") || "Offer").trim();
         const rawUrl = (params.get("url") || "").trim();
 
         let partnerMeta = {
@@ -197,7 +219,7 @@
         };
 
         let safeTargetUrl = "";
-        let resolvedTitle = title || "Offer";
+        let resolvedTitle = title;
         let resolvedAmount = 0;
 
         function isDeadOfferPath(urlStr) {
@@ -221,19 +243,8 @@
         }
         setTargetUrl(rawUrl);
 
-        function renderTitle(t) {
-            const cleanTitle = String(t || "").trim();
-            if (!cleanTitle) return;
-            resolvedTitle = cleanTitle;
-            document.title = `${resolvedTitle} - FinShare`;
-            document.getElementById("goOfferTitle").textContent = resolvedTitle;
-        }
-
-        if (title) {
-            renderTitle(title);
-        } else {
-            document.getElementById("goOfferTitle").textContent = "Offer";
-        }
+        document.title = `${resolvedTitle} - FinShare`;
+        document.getElementById("goOfferTitle").textContent = resolvedTitle;
 
         const partnerBox = document.getElementById("partnerRefBox");
         function updatePartnerBox() {
@@ -253,11 +264,19 @@
             if (!pData) return;
             if (!pid && pDocId) pid = pDocId;
             if (pData.title) {
-                renderTitle(pData.title);
+                resolvedTitle = pData.title;
+                document.title = `${resolvedTitle} - FinShare`;
+                document.getElementById("goOfferTitle").textContent = resolvedTitle;
             }
             const dbUrl = (pData.shareUrl || pData.partnerUrl || "").trim();
             if (dbUrl) {
                 setTargetUrl(dbUrl);
+            }
+            if (pData.subtitle) {
+                document.getElementById("goOfferSubtitle").textContent = pData.subtitle;
+            }
+            if (pData.details || pData.description) {
+                document.getElementById("goOfferDesc").textContent = pData.details || pData.description;
             }
             if (typeof pData.amount === "number" && pData.amount > 0) {
                 resolvedAmount = pData.amount;
@@ -292,10 +311,10 @@
                 } catch (e) {}
             }
 
-            if (!foundProduct && title) {
+            if (!foundProduct && resolvedTitle && resolvedTitle !== "Offer") {
                 try {
                     const allProductsSnap = await getDocs(collection(db, "products"));
-                    const targetTitleLower = title.toLowerCase();
+                    const targetTitleLower = resolvedTitle.toLowerCase();
                     allProductsSnap.forEach((docSnap) => {
                         const d = docSnap.data();
                         if (!foundProduct && d.title && String(d.title).trim().toLowerCase() === targetTitleLower) {
@@ -364,15 +383,12 @@
                 const mobileQuery = pid
                     ? query(collection(db, "leads"), where("productId", "==", pid), where("customerMobile", "==", mobile))
                     : query(collection(db, "leads"), where("productTitle", "==", resolvedTitle), where("customerMobile", "==", mobile));
+                const mobileSnap = await getDocs(mobileQuery);
 
                 const emailQuery = pid
                     ? query(collection(db, "leads"), where("productId", "==", pid), where("customerEmail", "==", email))
                     : query(collection(db, "leads"), where("productTitle", "==", resolvedTitle), where("customerEmail", "==", email));
-
-                const [mobileSnap, emailSnap] = await Promise.all([
-                    getDocs(mobileQuery),
-                    getDocs(emailQuery)
-                ]);
+                const emailSnap = await getDocs(emailQuery);
 
                 if (!mobileSnap.empty || !emailSnap.empty) {
                     errEl.textContent = "User already exists: Is offer ke liye yeh mobile number ya email pehle se registered hai.";
