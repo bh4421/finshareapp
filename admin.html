@@ -870,13 +870,42 @@
         if (record.userId && allUsersMap[record.userId]) {
             return record.userId;
         }
-        const code = String(record.partnerCode || "").trim().toUpperCase();
-        if (code) {
-            for (const [uid, uData] of Object.entries(allUsersMap)) {
-                const uCode = String(uData.partnerCode || uData.refCode || ("FS" + uid.slice(-4))).trim().toUpperCase();
-                if (uCode === code) return uid;
+
+        const candidates = [
+            record.partnerCode,
+            record.refCode,
+            record.referralCode,
+            record.partnerId
+        ]
+            .map((v) => String(v || "").trim().toUpperCase().replace(/^#/, ""))
+            .filter(Boolean);
+
+        for (const [uid, uData] of Object.entries(allUsersMap)) {
+            const userCodes = [
+                uData.partnerCode,
+                uData.refCode,
+                uData.referralCode,
+                uData.id,
+                uid,
+                "FS" + uid.slice(-4)
+            ]
+                .map((v) => String(v || "").trim().toUpperCase().replace(/^#/, ""))
+                .filter(Boolean);
+
+            if (candidates.some((c) => userCodes.includes(c))) {
+                return uid;
             }
         }
+
+        const pEmail = String(record.partnerEmail || "").trim().toLowerCase();
+        if (pEmail) {
+            for (const [uid, uData] of Object.entries(allUsersMap)) {
+                if (String(uData.email || "").trim().toLowerCase() === pEmail) {
+                    return uid;
+                }
+            }
+        }
+
         return record.userId || "";
     }
 
