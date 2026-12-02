@@ -622,6 +622,7 @@
     const clearProdBtn = document.getElementById("clearProdBtn");
     let productsCache = {};
     let productsByTitle = {};
+    let allUsersMap = {};
     let allLeadsList = [];
     let allWithdrawalsList = [];
     let currentEditCtx = null;
@@ -864,15 +865,30 @@
         }
     };
 
+    function resolvePartnerUserId(record) {
+        if (!record) return "";
+        if (record.userId && allUsersMap[record.userId]) {
+            return record.userId;
+        }
+        const code = String(record.partnerCode || "").trim().toUpperCase();
+        if (code) {
+            for (const [uid, uData] of Object.entries(allUsersMap)) {
+                const uCode = String(uData.partnerCode || uData.refCode || ("FS" + uid.slice(-4))).trim().toUpperCase();
+                if (uCode === code) return uid;
+            }
+        }
+        return record.userId || "";
+    }
+
     function getUserTotalEarning(uid, userData) {
         let confirmedLeadsSum = 0;
         let userLeadCount = 0;
 
         allLeadsList.forEach((lead) => {
-            if (lead.userId === uid) {
+            const mappedUid = resolvePartnerUserId(lead);
+            if (mappedUid === uid) {
                 userLeadCount += 1;
-                const st = String(lead.status || "").trim().toLowerCase();
-                if (st === "completed" || st === "confirm" || st === "confirmed") {
+                if (isConfirmedLeadStatus(lead.status)) {
                     confirmedLeadsSum += getLeadOfferAmount(lead);
                 }
             }
@@ -888,7 +904,8 @@
 
         let withdrawnSum = 0;
         allWithdrawalsList.forEach((w) => {
-            if (w.userId === uid) {
+            const mappedUid = resolvePartnerUserId(w);
+            if (mappedUid === uid) {
                 const st = String(w.status || "Pending").trim().toLowerCase();
                 if (st === "pending" || st === "success" || st === "approved" || st === "completed" || st === "confirm" || st === "confirmed") {
                     withdrawnSum += Number(w.amount || 0);
@@ -904,13 +921,17 @@
         tbody.innerHTML = "";
         try {
             const querySnapshot = await getDocs(collection(db, "users"));
+            allUsersMap = {};
             if (querySnapshot.empty) {
                 tbody.innerHTML = "<tr><td colspan='6'>Koi user nahi mila.</td></tr>";
                 return;
             }
             querySnapshot.forEach((docSnap) => {
-                const u = docSnap.data();
-                const uid = docSnap.id;
+                allUsersMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
+            });
+
+            Object.values(allUsersMap).forEach((u) => {
+                const uid = u.id;
                 const bankHtml = formatFullBankHtml(u.bankDetails, u.bankAccount);
                 const contactHtml = formatContactHtml(u.phone, u.email);
                 const totalEarning = getUserTotalEarning(uid, u).toFixed(2);
@@ -975,9 +996,19 @@
         if (!userId || !Number.isFinite(deltaAmount) || Math.abs(deltaAmount) < 0.0001) return;
         const userRef = doc(db, "users", userId);
         const uSnap = await getDoc(userRef);
-        const currentBal = uSnap.exists() ? Number(uSnap.data().balance || 0) : 0;
+        const uData = uSnap.exists() ? uSnap.data() : {};
+        const currentBal = Number(uData.balance || 0);
+        const currentLifetime = Number(uData.lifetimeEarnings ?? currentBal);
         const nextBal = Math.max(0, Number((currentBal + deltaAmount).toFixed(2)));
-        await setDoc(userRef, { balance: nextBal, updatedAt: new Date().toISOString() }, { merge: true });
+        const nextLifetime = deltaAmount > 0
+            ? Math.max(0, Number((currentLifetime + deltaAmount).toFixed(2)))
+            : currentLifetime;
+
+        await setDoc(userRef, {
+            balance: nextBal,
+            lifetimeEarnings: nextLifetime,
+            updatedAt: new Date().toISOString()
+        }, { merge: true });
     }
 
     async function loadReferrals() {
@@ -1000,6 +1031,7 @@
                 const statusLower = String(ref.status || "Pending").toLowerCase();
                 const isPending = statusLower === "pending";
                 const amt = getLeadOfferAmount(ref);
+                const resolvedUid = resolvePartnerUserId(ref);
 
                 let statusBadge = `<span class="badge pending">Pending</span>`;
                 if (isConfirmedLeadStatus(ref.status)) {
@@ -1012,7 +1044,7 @@
 
                 const partnerMain = ref.partnerName || ref.userName || ref.partnerCode || ref.userId || "N/A";
                 const partnerMeta = [
-                    ref.partnerCode ? `ID: ${ref.partnerCode}` : (ref.userId ? `UID: ${ref.userId}` : ""),
+                    ref.partnerCode ? `ID: ${ref.partnerCode}` : (resolvedUid ? `UID: ${resolvedUid}` : ""),
                     ref.partnerMobile ? `Mob: ${ref.partnerMobile}` : "",
                     ref.partnerEmail ? ref.partnerEmail : ""
                 ].filter(Boolean).join(" • ");
@@ -1034,7 +1066,7 @@
                 const actionBtn = isPending
                     ? `
                         <div class="action-group">
-                            <button type="button" class="btn-approve" onclick="approveTask('${esc(ref.id)}', '${esc(ref.userId || "")}', ${amt})">Approve</button>
+                            <button type="button" class="btn-approve" onclick="approveTask('${esc(ref.id)}', '${esc(resolvedUid)}', ${amt})">Approve</button>
                             <button type="button" class="btn-reject" onclick="rejectTask('${esc(ref.id)}')">Reject</button>
                             <button type="button" class="btn-expire" onclick="expireTask('${esc(ref.id)}')">Expire</button>
                             ${editBtn}
@@ -1125,7 +1157,7 @@
         currentEditCtx = {
             type: "lead",
             id: lead.id,
-            userId: lead.userId || "",
+            userId: resolvePartnerUserId(lead),
             prevStatus: currentSt,
             prevAmount: currentAmt
         };
@@ -1157,7 +1189,7 @@
         currentEditCtx = {
             type: "withdrawal",
             id: w.id,
-            userId: w.userId || "",
+            userId: resolvePartnerUserId(w),
             prevStatus: currentSt,
             prevAmount: currentAmt
         };
@@ -1200,13 +1232,14 @@
                 const leadRef = doc(db, "leads", currentEditCtx.id);
                 const snap = await getDoc(leadRef);
                 const latest = snap.exists() ? snap.data() : {};
-                const uid = latest.userId || currentEditCtx.userId;
+                const uid = resolvePartnerUserId({ ...latest, userId: latest.userId || currentEditCtx.userId });
                 const oldConfirmed = isConfirmedLeadStatus(latest.status || currentEditCtx.prevStatus);
                 const oldAmt = oldConfirmed ? getLeadOfferAmount(latest.status ? latest : { ...latest, amount: currentEditCtx.prevAmount }) : 0;
                 const newConfirmed = isConfirmedLeadStatus(newStatus);
                 const nextAmt = newConfirmed ? newAmount : 0;
 
                 await updateDoc(leadRef, {
+                    ...(uid ? { userId: uid } : {}),
                     status: newStatus,
                     amount: newAmount,
                     updatedAt: new Date().toISOString(),
@@ -1225,13 +1258,14 @@
                 const wRef = doc(db, "withdrawals", currentEditCtx.id);
                 const snap = await getDoc(wRef);
                 const latest = snap.exists() ? snap.data() : {};
-                const uid = latest.userId || currentEditCtx.userId;
+                const uid = resolvePartnerUserId({ ...latest, userId: latest.userId || currentEditCtx.userId });
                 const oldSuccess = isSuccessWithdrawalStatus(latest.status || currentEditCtx.prevStatus);
                 const oldAmt = oldSuccess ? Number(latest.amount ?? currentEditCtx.prevAmount ?? 0) : 0;
                 const newSuccess = isSuccessWithdrawalStatus(newStatus);
                 const nextAmt = newSuccess ? newAmount : 0;
 
                 await updateDoc(wRef, {
+                    ...(uid ? { userId: uid } : {}),
                     status: newStatus,
                     amount: newAmount,
                     updatedAt: new Date().toISOString(),
@@ -1280,14 +1314,15 @@
             const inputEl = document.getElementById(`leadAmt-${docId}`);
             const rawAmt = inputEl ? Number(inputEl.value) : Number(fallbackAmount || 0);
             const finalAmount = Number.isFinite(rawAmt) && rawAmt >= 0 ? rawAmt : 0;
+            const targetUid = resolvePartnerUserId({ ...prevData, userId: prevData.userId || userId });
 
             await updateDoc(leadRef, {
+                ...(targetUid ? { userId: targetUid } : {}),
                 status: "Completed",
                 amount: finalAmount,
                 approvedAt: new Date().toISOString()
             });
 
-            const targetUid = prevData.userId || userId;
             if (targetUid && !prevConfirmed && finalAmount > 0) {
                 await adjustUserWalletDelta(targetUid, finalAmount);
             }
@@ -1383,6 +1418,7 @@
             if (!dashboardLoaded) {
                 dashboardLoaded = true;
                 await loadProductsAdmin();
+                await loadUsers();
                 await loadReferrals();
                 await loadWithdrawals();
                 await loadUsers();
