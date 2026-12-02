@@ -31,25 +31,7 @@
             font-size: 20px;
             font-weight: 800;
             color: #0f172a;
-            margin-bottom: 14px;
-        }
-        .banner-card {
-            background: linear-gradient(135deg, #fff7ed 0%, #eff6ff 100%);
-            border: 1px solid #dbeafe;
-            border-radius: 16px;
-            padding: 14px;
-            margin-bottom: 14px;
-        }
-        .banner-title {
-            font-size: 15px;
-            font-weight: 800;
-            color: #0f172a;
-            margin-bottom: 6px;
-        }
-        .banner-sub {
-            font-size: 12.5px;
-            color: #475569;
-            line-height: 1.45;
+            margin-bottom: 16px;
         }
         .partner-strip {
             background: #f8fafc;
@@ -146,11 +128,6 @@
     <div class="lead-shell">
         <h1 class="offer-heading" id="goOfferTitle">Offer</h1>
 
-        <div class="banner-card">
-            <div class="banner-title" id="goOfferSubtitle">Complete Your Application</div>
-            <div class="banner-sub" id="goOfferDesc">Apni details bhar kar aage badhein taaki aapka referral sahi partner ke saath track ho sake.</div>
-        </div>
-
         <div class="partner-strip" id="partnerRefBox"></div>
 
         <form id="customerLeadForm" novalidate>
@@ -189,7 +166,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, addDoc, doc, getDoc, query, where, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, doc, getDoc, setDoc, query, where, getDocs, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
           apiKey: "AIzaSyAQe7Xl_TNHRRcn1993qQFnBFdvpbIb4wU",
@@ -243,8 +220,14 @@
         }
         setTargetUrl(rawUrl);
 
-        document.title = `${resolvedTitle} - FinShare`;
-        document.getElementById("goOfferTitle").textContent = resolvedTitle;
+        function setOfferTitleOnly(nextTitle) {
+            const cleanTitle = String(nextTitle || "").trim();
+            if (!cleanTitle) return;
+            resolvedTitle = cleanTitle;
+            document.title = `${resolvedTitle} - FinShare`;
+            document.getElementById("goOfferTitle").textContent = resolvedTitle;
+        }
+        setOfferTitleOnly(resolvedTitle);
 
         const partnerBox = document.getElementById("partnerRefBox");
         function updatePartnerBox() {
@@ -264,19 +247,11 @@
             if (!pData) return;
             if (!pid && pDocId) pid = pDocId;
             if (pData.title) {
-                resolvedTitle = pData.title;
-                document.title = `${resolvedTitle} - FinShare`;
-                document.getElementById("goOfferTitle").textContent = resolvedTitle;
+                setOfferTitleOnly(pData.title);
             }
             const dbUrl = (pData.shareUrl || pData.partnerUrl || "").trim();
             if (dbUrl) {
                 setTargetUrl(dbUrl);
-            }
-            if (pData.subtitle) {
-                document.getElementById("goOfferSubtitle").textContent = pData.subtitle;
-            }
-            if (pData.details || pData.description) {
-                document.getElementById("goOfferDesc").textContent = pData.details || pData.description;
             }
             if (typeof pData.amount === "number" && pData.amount > 0) {
                 resolvedAmount = pData.amount;
@@ -327,6 +302,31 @@
         }
 
         const hydratePromise = hydrateMetaFromFirestore();
+
+        function formatLeadDateTime(dateObj) {
+            const createdDate = dateObj.toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                timeZone: "Asia/Kolkata"
+            });
+            const createdTime = dateObj.toLocaleTimeString("en-IN", {
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: true,
+                timeZone: "Asia/Kolkata"
+            }).toUpperCase();
+            return {
+                createdDate,
+                createdTime,
+                createdDateTime: `${createdDate}, ${createdTime}`
+            };
+        }
+
+        function buildOfferKey() {
+            const rawKey = pid ? `pid_${pid.toLowerCase()}` : `title_${resolvedTitle.toLowerCase()}`;
+            return rawKey.replace(/[^a-z0-9_-]/g, "_");
+        }
 
         const form = document.getElementById("customerLeadForm");
         const errEl = document.getElementById("leadFormError");
@@ -379,18 +379,27 @@
                 return;
             }
 
+            const offerScopeKey = buildOfferKey();
+            const mobileDocId = `${offerScopeKey}__mob_${mobile}`;
+            const emailDocId = `${offerScopeKey}__mail_${encodeURIComponent(email).replace(/%/g, "_")}`;
+
             try {
                 const mobileQuery = pid
                     ? query(collection(db, "leads"), where("productId", "==", pid), where("customerMobile", "==", mobile))
                     : query(collection(db, "leads"), where("productTitle", "==", resolvedTitle), where("customerMobile", "==", mobile));
-                const mobileSnap = await getDocs(mobileQuery);
 
                 const emailQuery = pid
                     ? query(collection(db, "leads"), where("productId", "==", pid), where("customerEmail", "==", email))
                     : query(collection(db, "leads"), where("productTitle", "==", resolvedTitle), where("customerEmail", "==", email));
-                const emailSnap = await getDocs(emailQuery);
 
-                if (!mobileSnap.empty || !emailSnap.empty) {
+                const [mobileSnap, emailSnap, existingMobDoc, existingEmailDoc] = await Promise.all([
+                    getDocs(mobileQuery),
+                    getDocs(emailQuery),
+                    getDoc(doc(db, "leads", mobileDocId)),
+                    getDoc(doc(db, "leads", emailDocId))
+                ]);
+
+                if (!mobileSnap.empty || !emailSnap.empty || existingMobDoc.exists() || existingEmailDoc.exists()) {
                     errEl.textContent = "User already exists: Is offer ke liye yeh mobile number ya email pehle se registered hai.";
                     resetSubmitState();
                     return;
@@ -398,6 +407,9 @@
             } catch (dupErr) {
                 console.warn("Duplicate check error:", dupErr);
             }
+
+            const now = new Date();
+            const dateTimeMeta = formatLeadDateTime(now);
 
             const leadPayload = {
                 userId: refUid || "",
@@ -415,12 +427,15 @@
                 status: "Pending",
                 amount: resolvedAmount || 0,
                 targetUrl: safeTargetUrl,
-                createdAt: new Date().toISOString(),
+                createdAt: now.toISOString(),
+                createdDate: dateTimeMeta.createdDate,
+                createdTime: dateTimeMeta.createdTime,
+                createdDateTime: dateTimeMeta.createdDateTime,
                 serverTime: serverTimestamp()
             };
 
             try {
-                await addDoc(collection(db, "leads"), leadPayload);
+                await setDoc(doc(db, "leads", mobileDocId), leadPayload);
             } catch (err) {
                 console.error("Lead save error:", err);
                 errEl.textContent = "Lead save karne mein issue aaya, phir bhi aage bheja ja raha hai...";
