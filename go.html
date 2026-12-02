@@ -351,19 +351,19 @@
             const agreed = document.getElementById("agreeTermsCheck").checked;
 
             if (!firstName || !lastName) {
-                errEl.textContent = "Kripya First Name aur Last Name dono bharein.";
+                errEl.textContent = "Please enter both First Name and Last Name.";
                 return;
             }
             if (!email || !email.includes("@")) {
-                errEl.textContent = "Kripya sahi Email address bharein.";
+                errEl.textContent = "Please enter a valid Email address.";
                 return;
             }
             if (!/^[6-9]\d{9}$/.test(mobile)) {
-                errEl.textContent = "Kripya sahi 10-digit Mobile Number bharein (0 se shuru nahi hona chahiye).";
+                errEl.textContent = "Please enter a valid 10-digit Mobile Number.";
                 return;
             }
             if (!agreed) {
-                errEl.textContent = "Aage badhne ke liye Terms of Use & Privacy Policy par tick karein.";
+                errEl.textContent = "Please agree to the Terms of Use & Privacy Policy to continue.";
                 return;
             }
 
@@ -374,7 +374,7 @@
             await hydratePromise;
 
             if (!safeTargetUrl) {
-                errEl.textContent = "Is offer ka partner link abhi admin panel mein update nahi hua hai.";
+                errEl.textContent = "Offer link is not configured yet. Please try again later.";
                 resetSubmitState();
                 return;
             }
@@ -385,6 +385,8 @@
             const fullNameNormalized = `${firstName} ${lastName}`.trim().toLowerCase().replace(/\s+/g, " ");
 
             let isDuplicate = false;
+            let duplicateCheckFailed = false;
+
             try {
                 const mobileQuery = pid
                     ? query(collection(db, "leads"), where("productId", "==", pid), where("customerMobile", "==", mobile))
@@ -420,10 +422,17 @@
                 }
             } catch (dupErr) {
                 console.warn("Duplicate check error:", dupErr);
+                duplicateCheckFailed = true;
             }
 
             if (isDuplicate) {
-                errEl.textContent = "User already exists: Is offer ke liye yeh account/details pehle se registered hain.";
+                errEl.textContent = "An account or lead with these details already exists for this offer.";
+                resetSubmitState();
+                return;
+            }
+
+            if (duplicateCheckFailed) {
+                errEl.textContent = "Unable to verify duplicate records right now. Please try again.";
                 resetSubmitState();
                 return;
             }
@@ -458,7 +467,9 @@
                 await setDoc(doc(db, "leads", mobileDocId), leadPayload);
             } catch (err) {
                 console.error("Lead save error:", err);
-                errEl.textContent = "Lead save karne mein issue aaya, phir bhi aage bheja ja raha hai...";
+                errEl.textContent = "Could not save your lead. Please check your connection and try again.";
+                resetSubmitState();
+                return;
             }
 
             window.location.replace(safeTargetUrl);
