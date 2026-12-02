@@ -382,7 +382,9 @@
             const offerScopeKey = buildOfferKey();
             const mobileDocId = `${offerScopeKey}__mob_${mobile}`;
             const emailDocId = `${offerScopeKey}__mail_${encodeURIComponent(email).replace(/%/g, "_")}`;
+            const fullNameNormalized = `${firstName} ${lastName}`.trim().toLowerCase().replace(/\s+/g, " ");
 
+            let isDuplicate = false;
             try {
                 const mobileQuery = pid
                     ? query(collection(db, "leads"), where("productId", "==", pid), where("customerMobile", "==", mobile))
@@ -400,12 +402,30 @@
                 ]);
 
                 if (!mobileSnap.empty || !emailSnap.empty || existingMobDoc.exists() || existingEmailDoc.exists()) {
-                    errEl.textContent = "User already exists: Is offer ke liye yeh mobile number ya email pehle se registered hai.";
-                    resetSubmitState();
-                    return;
+                    isDuplicate = true;
+                }
+
+                if (!isDuplicate && fullNameNormalized) {
+                    const offerSnap = pid
+                        ? await getDocs(query(collection(db, "leads"), where("productId", "==", pid)))
+                        : await getDocs(query(collection(db, "leads"), where("productTitle", "==", resolvedTitle)));
+
+                    offerSnap.forEach((docItem) => {
+                        const d = docItem.data() || {};
+                        const existingName = String(d.customerName || "").trim().toLowerCase().replace(/\s+/g, " ");
+                        if (existingName && existingName === fullNameNormalized) {
+                            isDuplicate = true;
+                        }
+                    });
                 }
             } catch (dupErr) {
                 console.warn("Duplicate check error:", dupErr);
+            }
+
+            if (isDuplicate) {
+                errEl.textContent = "User already exists: Is offer ke liye yeh account/details pehle se registered hain.";
+                resetSubmitState();
+                return;
             }
 
             const now = new Date();
