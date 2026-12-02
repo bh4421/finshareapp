@@ -264,7 +264,7 @@
                         <thead>
                             <tr>
                                 <th>Partner / Ref ID</th>
-                                <th>Customer Details</th>
+                                <th>Customer & Date/Time</th>
                                 <th>Product</th>
                                 <th>Amount</th>
                                 <th>Status</th>
@@ -543,6 +543,49 @@
         if (typeof profitText === "number" && Number.isFinite(profitText)) return profitText;
         const match = String(profitText || "").replace(/,/g, "").match(/(\d+(?:\.\d+)?)/);
         return match ? Number(match[1]) : 0;
+    }
+
+    function formatDateTimeFromObj(dateObj) {
+        if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return "";
+        const datePart = dateObj.toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            timeZone: "Asia/Kolkata"
+        });
+        const timePart = dateObj.toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: true,
+            timeZone: "Asia/Kolkata"
+        }).toUpperCase();
+        return `${datePart}, ${timePart}`;
+    }
+
+    function formatRecordDateTime(item) {
+        if (!item) return "";
+        if (item.createdDateTime) return String(item.createdDateTime);
+        if (item.createdDate && item.createdTime) return `${item.createdDate}, ${item.createdTime}`;
+        if (item.serverTime && typeof item.serverTime.toDate === "function") {
+            const formatted = formatDateTimeFromObj(item.serverTime.toDate());
+            if (formatted) return formatted;
+        }
+        if (item.createdAt) {
+            const formatted = formatDateTimeFromObj(new Date(item.createdAt));
+            if (formatted) return formatted;
+        }
+        return item.dateText ? String(item.dateText) : "";
+    }
+
+    function getRecordSortKey(item) {
+        if (item && item.serverTime && typeof item.serverTime.toMillis === "function") {
+            return item.serverTime.toMillis();
+        }
+        if (item && item.createdAt) {
+            const ms = new Date(item.createdAt).getTime();
+            if (!Number.isNaN(ms)) return ms;
+        }
+        return 0;
     }
 
     function formatFullBankHtml(bankDetails, fallbackStr) {
@@ -951,7 +994,7 @@
             querySnapshot.forEach((documentSnap) => {
                 allLeadsList.push({ id: documentSnap.id, ...documentSnap.data() });
             });
-            allLeadsList.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+            allLeadsList.sort((a, b) => getRecordSortKey(b) - getRecordSortKey(a));
 
             allLeadsList.forEach((ref) => {
                 const statusLower = String(ref.status || "Pending").toLowerCase();
@@ -975,9 +1018,11 @@
                 ].filter(Boolean).join(" • ");
 
                 const custName = ref.customerName || [ref.customerFirstName, ref.customerLastName].filter(Boolean).join(" ") || "N/A";
+                const addedDateTime = formatRecordDateTime(ref);
                 const custMeta = [
                     ref.customerMobile ? `Mob: ${ref.customerMobile}` : "",
-                    ref.customerEmail ? ref.customerEmail : ""
+                    ref.customerEmail ? ref.customerEmail : "",
+                    addedDateTime ? `Added: ${addedDateTime}` : ""
                 ].filter(Boolean).join(" • ");
 
                 const amtCell = isPending
@@ -1031,7 +1076,7 @@
             }
 
             snap.forEach((d) => allWithdrawalsList.push({ id: d.id, ...d.data() }));
-            allWithdrawalsList.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+            allWithdrawalsList.sort((a, b) => getRecordSortKey(b) - getRecordSortKey(a));
 
             tbody.innerHTML = allWithdrawalsList.map((w) => {
                 const stLower = String(w.status || "Pending").trim().toLowerCase();
@@ -1045,6 +1090,7 @@
                 const contactHtml = formatContactHtml(w.phone, w.email);
                 const bankHtml = formatFullBankHtml(w.bankDetails, w.bankSummary);
                 const amtText = "₹" + Number(w.amount || 0).toFixed(2);
+                const recordDateTime = formatRecordDateTime(w);
                 const editBtn = `<button type="button" class="btn-edit-mini" onclick="openEditWithdrawalModal('${esc(w.id)}')">Edit</button>`;
 
                 const actionHtml = !isSuccess
@@ -1055,7 +1101,7 @@
                     <tr>
                         <td>
                             <strong>${esc(w.userName || "Partner")}</strong>
-                            <span class="sub-meta">${esc(w.dateText || "")}</span>
+                            ${recordDateTime ? `<span class="sub-meta">${esc(recordDateTime)}</span>` : ""}
                             <div class="sub-meta">${contactHtml}</div>
                         </td>
                         <td>${bankHtml}</td>
@@ -1117,7 +1163,7 @@
         };
 
         document.getElementById("editModalTitle").innerText = "Edit Withdrawal";
-        document.getElementById("editModalSub").innerText = `${w.userName || "Partner"} • ${w.dateText || ""}`;
+        document.getElementById("editModalSub").innerText = `${w.userName || "Partner"} • ${formatRecordDateTime(w)}`;
 
         const stSelect = document.getElementById("editRecordStatus");
         stSelect.innerHTML = `
