@@ -178,7 +178,7 @@
             </div>
 
             <div class="form-group">
-                <label id="identifierLabel">Email Address</label>
+                <label id="identifierLabel">Email Address or Mobile Number</label>
                 <input type="text" id="email" placeholder="Enter email address or mobile number" required>
             </div>
 
@@ -202,11 +202,11 @@
     <!-- Firebase SDKs & Auth + Firestore Logic -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { 
+        import {
             getAuth,
             onAuthStateChanged,
-            signInWithEmailAndPassword, 
-            createUserWithEmailAndPassword, 
+            signInWithEmailAndPassword,
+            createUserWithEmailAndPassword,
             updateProfile,
             sendPasswordResetEmail,
             deleteUser,
@@ -259,20 +259,68 @@
         }
 
         function normalizePhone(rawPhone) {
-            return String(rawPhone || "").replace(/\D/g, "").trim();
+            const digits = String(rawPhone || "").replace(/\D/g, "").trim();
+            return digits.length > 10 ? digits.slice(-10) : digits;
+        }
+
+        function getPhoneCandidates(rawPhone) {
+            const phone10 = normalizePhone(rawPhone);
+            if (phone10.length !== 10) return [];
+            return Array.from(new Set([
+                phone10,
+                "+91" + phone10,
+                "91" + phone10,
+                "0" + phone10
+            ]));
         }
 
         function normalizeEmail(rawEmail) {
             return String(rawEmail || "").trim().toLowerCase();
         }
 
+        async function findEmailByPhone(rawPhone) {
+            const candidates = getPhoneCandidates(rawPhone);
+            if (!candidates.length) {
+                throw new Error("Kripya sahi 10-digit Mobile Number daalein.");
+            }
+
+            let permissionDenied = false;
+            for (const candidate of candidates) {
+                try {
+                    const q = query(collection(db, "users"), where("phone", "==", candidate));
+                    const snap = await getDocs(q);
+                    if (!snap.empty) {
+                        for (const docSnap of snap.docs) {
+                            const data = docSnap.data() || {};
+                            if (data.email && String(data.email).trim()) {
+                                return String(data.email).trim().toLowerCase();
+                            }
+                        }
+                    }
+                } catch (err) {
+                    if (err && err.code === "permission-denied") {
+                        permissionDenied = true;
+                    }
+                }
+            }
+
+            if (permissionDenied) {
+                throw new Error("Mobile lookup permission denied. Check Firestore rules for users collection.");
+            }
+
+            throw new Error("No account found with this mobile number.");
+        }
+
         async function checkDuplicatePhoneOrEmail(phone, email, currentUid = "") {
-            if (phone) {
-                const qPhone = query(collection(db, "users"), where("phone", "==", phone));
-                const snapPhone = await getDocs(qPhone);
-                for (const d of snapPhone.docs) {
-                    if (!currentUid || d.id !== currentUid) {
-                        return "Yeh mobile number pehle se kisi aur account par registered hai. Multiple account allow nahi hai.";
+            const candidates = getPhoneCandidates(phone);
+            if (candidates.length) {
+                for (const candidate of candidates) {
+                    const qPhone = query(collection(db, "users"), where("phone", "==", candidate));
+                    const snapPhone = await getDocs(qPhone);
+                    for (const d of snapPhone.docs) {
+                        if (!currentUid || d.id !== currentUid) {
+                            return "Yeh mobile number pehle se kisi aur account par registered hai. Multiple account allow nahi hai.";
+                        }
                     }
                 }
             }
@@ -305,24 +353,24 @@
             document.getElementById('submitBtn').innerText = isSignup ? "Register" : "Login";
             document.getElementById('identifierLabel').innerText = isSignup ? "Email Address" : "Email Address or Mobile Number";
             document.getElementById('email').placeholder = isSignup ? "Enter email address" : "Enter email or mobile number";
-            
+
             document.getElementById('nameField').style.display = isSignup ? "block" : "none";
             document.getElementById('phoneField').style.display = isSignup ? "block" : "none";
-            
+
             document.getElementById('fullName').required = isSignup;
             document.getElementById('phoneNumber').required = isSignup;
             document.getElementById('forgotPassBox').style.display = isSignup ? "none" : "block";
-            
-            document.getElementById('switchText').innerHTML = isSignup ? 
-                `Already have an account? <span onclick="toggleMode()">Login</span>` : 
+
+            document.getElementById('switchText').innerHTML = isSignup ?
+                `Already have an account? <span onclick="toggleMode()">Login</span>` :
                 `Don't have an account? <span onclick="toggleMode()">Create New Account</span>`;
-        }
+        };
 
         window.handleAuth = async function(event) {
             event.preventDefault();
             hideMessage();
 
-            let inputVal = document.getElementById('email').value.trim();
+            const inputVal = document.getElementById('email').value.trim();
             const password = document.getElementById('password').value;
             const submitBtn = document.getElementById('submitBtn');
 
@@ -330,101 +378,76 @@
             submitBtn.disabled = true;
             submitBtn.innerText = isSignup ? "Creating Account..." : "Logging in...";
 
-            if (isSignup) {
-                const fullName = document.getElementById('fullName').value.trim();
-                const phoneNumber = normalizePhone(document.getElementById('phoneNumber').value);
-                const email = normalizeEmail(inputVal);
+            try {
+                if (isSignup) {
+                    const fullName = document.getElementById('fullName').value.trim();
+                    const phoneNumber = normalizePhone(document.getElementById('phoneNumber').value);
+                    const email = normalizeEmail(inputVal);
 
-                if (!fullName) {
-                    showMessage("Kripya apna Full Name bharein.", true);
-                    isSubmittingAuth = false;
-                    submitBtn.disabled = false;
-                    submitBtn.innerText = "Register";
-                    return;
-                }
-
-                if (phoneNumber.length !== 10) {
-                    showMessage("Kripya sahi 10-digit Mobile Number bharein.", true);
-                    isSubmittingAuth = false;
-                    submitBtn.disabled = false;
-                    submitBtn.innerText = "Register";
-                    return;
-                }
-
-                let createdUser = null;
-                try {
-                    const existingLockedUid = localStorage.getItem(DEVICE_LOCK_KEY);
-                    if (existingLockedUid) {
-                        throw new Error("Is device/browser par pehle se ek account bana hua hai. Multiple account nahi bana sakte.");
+                    if (!fullName) {
+                        throw new Error("Kripya apna Full Name bharein.");
                     }
 
-                    const dupError = await checkDuplicatePhoneOrEmail(phoneNumber, email);
-                    if (dupError) {
-                        throw new Error(dupError);
+                    if (phoneNumber.length !== 10) {
+                        throw new Error("Kripya sahi 10-digit Mobile Number bharein.");
                     }
 
-                    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-                    createdUser = userCredential.user;
-
-                    const lockErr = checkDeviceLock(createdUser.uid);
-                    if (lockErr) {
-                        throw new Error(lockErr);
-                    }
-
-                    const dupAfterAuthErr = await checkDuplicatePhoneOrEmail(phoneNumber, email, createdUser.uid);
-                    if (dupAfterAuthErr) {
-                        throw new Error(dupAfterAuthErr);
-                    }
-
-                    await updateProfile(createdUser, { displayName: fullName });
-
-                    await setDoc(doc(db, "users", createdUser.uid), {
-                        name: fullName,
-                        email: email,
-                        phone: phoneNumber,
-                        balance: 0,
-                        createdAt: new Date().toISOString()
-                    });
-
-                    localStorage.setItem(DEVICE_LOCK_KEY, createdUser.uid);
-                    localStorage.setItem("isLoggedIn", "true");
-                    localStorage.setItem("userName", fullName);
-                    localStorage.setItem("userPhone", phoneNumber);
-                    
-                    window.location.replace("index.html");
-                } catch (error) {
-                    if (createdUser) {
-                        try {
-                            await deleteUser(createdUser);
-                        } catch (delErr) {
-                            try { await signOut(auth); } catch (sErr) {}
+                    let createdUser = null;
+                    try {
+                        const existingLockedUid = localStorage.getItem(DEVICE_LOCK_KEY);
+                        if (existingLockedUid) {
+                            throw new Error("Is device/browser par pehle se ek account bana hua hai. Multiple account nahi bana sakte.");
                         }
-                    }
-                    const cleanMsg = (error.message || "").replace("Firebase: ", "");
-                    showMessage(cleanMsg || "Account create nahi ho saka.", true);
-                    isSubmittingAuth = false;
-                    submitBtn.disabled = false;
-                    submitBtn.innerText = "Register";
-                }
-            } else {
-                try {
-                    let emailToUse = inputVal;
 
-                    if (!inputVal.includes('@')) {
-                        const cleanLookupPhone = normalizePhone(inputVal);
-                        const q = query(collection(db, "users"), where("phone", "==", cleanLookupPhone));
-                        const querySnapshot = await getDocs(q);
-                        
-                        if (querySnapshot.empty) {
-                            throw new Error("No account found with this mobile number.");
+                        const dupError = await checkDuplicatePhoneOrEmail(phoneNumber, email);
+                        if (dupError) {
+                            throw new Error(dupError);
                         }
-                        
-                        querySnapshot.forEach((docSnap) => {
-                            emailToUse = docSnap.data().email;
+
+                        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+                        createdUser = userCredential.user;
+
+                        const lockErr = checkDeviceLock(createdUser.uid);
+                        if (lockErr) {
+                            throw new Error(lockErr);
+                        }
+
+                        const dupAfterAuthErr = await checkDuplicatePhoneOrEmail(phoneNumber, email, createdUser.uid);
+                        if (dupAfterAuthErr) {
+                            throw new Error(dupAfterAuthErr);
+                        }
+
+                        await updateProfile(createdUser, { displayName: fullName });
+
+                        await setDoc(doc(db, "users", createdUser.uid), {
+                            name: fullName,
+                            email: email,
+                            phone: phoneNumber,
+                            balance: 0,
+                            createdAt: new Date().toISOString()
                         });
-                    } else {
-                        emailToUse = normalizeEmail(inputVal);
+
+                        localStorage.setItem(DEVICE_LOCK_KEY, createdUser.uid);
+                        localStorage.setItem("isLoggedIn", "true");
+                        localStorage.setItem("userName", fullName);
+                        localStorage.setItem("userPhone", phoneNumber);
+
+                        window.location.replace("index.html");
+                        return;
+                    } catch (signupError) {
+                        if (createdUser) {
+                            try {
+                                await deleteUser(createdUser);
+                            } catch (delErr) {
+                                try { await signOut(auth); } catch (sErr) {}
+                            }
+                        }
+                        throw signupError;
                     }
+                } else {
+                    const emailToUse = inputVal.includes('@')
+                        ? normalizeEmail(inputVal)
+                        : await findEmailByPhone(inputVal);
 
                     const userCredential = await signInWithEmailAndPassword(auth, emailToUse, password);
                     const signedInUser = userCredential.user;
@@ -441,53 +464,51 @@
                     if (signedInUser.displayName) {
                         localStorage.setItem("userName", signedInUser.displayName);
                     }
-                    window.location.replace("index.html");
-                } catch (error) {
-                    let errMessage = error.message;
-                    if (errMessage.includes("No account found")) {
-                        errMessage = "No account found with this mobile number.";
-                    } else if (errMessage.includes("Multiple account") || errMessage.includes("device/browser")) {
-                        errMessage = error.message;
-                    } else {
-                        errMessage = "Invalid credentials. Please check your email/mobile and password.";
+                    if (!inputVal.includes('@')) {
+                        const p10 = normalizePhone(inputVal);
+                        if (p10) localStorage.setItem("userPhone", p10);
                     }
-                    showMessage(errMessage, true);
-                    isSubmittingAuth = false;
-                    submitBtn.disabled = false;
-                    submitBtn.innerText = "Login";
+                    window.location.replace("index.html");
+                    return;
                 }
+            } catch (error) {
+                const rawMsg = String(error?.message || "").replace("Firebase: ", "");
+                let errMessage = "Invalid credentials. Please check your email/mobile and password.";
+                if (
+                    rawMsg.includes("No account found") ||
+                    rawMsg.includes("sahi 10-digit Mobile Number") ||
+                    rawMsg.includes("Multiple account") ||
+                    rawMsg.includes("device/browser") ||
+                    rawMsg.includes("Mobile lookup permission denied")
+                ) {
+                    errMessage = rawMsg;
+                }
+                showMessage(errMessage, true);
+            } finally {
+                isSubmittingAuth = false;
+                submitBtn.disabled = false;
+                submitBtn.innerText = isSignup ? "Register" : "Login";
             }
-        }
+        };
 
         window.handleForgotPassword = async function() {
             hideMessage();
-            let inputVal = document.getElementById('email').value.trim();
+            const inputVal = document.getElementById('email').value.trim();
             if (!inputVal) {
                 showMessage("Please enter your registered Email Address or Mobile Number first.", true);
                 return;
             }
             try {
-                let emailToReset = inputVal;
-                if (!inputVal.includes('@')) {
-                    const cleanLookupPhone = normalizePhone(inputVal);
-                    const q = query(collection(db, "users"), where("phone", "==", cleanLookupPhone));
-                    const querySnapshot = await getDocs(q);
-                    if (querySnapshot.empty) {
-                        throw new Error("No account found with this mobile number.");
-                    }
-                    querySnapshot.forEach((docSnap) => {
-                        emailToReset = docSnap.data().email;
-                    });
-                } else {
-                    emailToReset = normalizeEmail(inputVal);
-                }
+                const emailToReset = inputVal.includes('@')
+                    ? normalizeEmail(inputVal)
+                    : await findEmailByPhone(inputVal);
 
                 await sendPasswordResetEmail(auth, emailToReset);
                 showMessage("Password reset link sent to your registered email! Check inbox or spam folder.", false);
             } catch (error) {
-                showMessage(error.message.replace("Firebase: ", ""), true);
+                showMessage(String(error?.message || "Reset link send nahi ho saka.").replace("Firebase: ", ""), true);
             }
-        }
+        };
     </script>
 </body>
 </html>
