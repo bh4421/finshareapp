@@ -2216,7 +2216,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, addDoc, collection, getDocs, query, where, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, setDoc, addDoc, collection, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
           apiKey: "AIzaSyAQe7Xl_TNHRRcn1993qQFnBFdvpbIb4wU",
@@ -2234,14 +2234,60 @@
 
         let latestDbBalance = 0;
         let latestDbPending = 0;
-        let latestLeadDocs = [];
-        let latestWithdrawDocs = [];
+        let latestLeadItems = [];
+        let latestWithdrawItems = [];
+        let activeUserProfile = {};
         let lastSyncedBalance = null;
 
-        function getWithdrawnTotal(withdrawDocs) {
+        function getUserMatchTokens(uid, profile = {}) {
+            const tokens = new Set();
+            const addTok = (v) => {
+                const clean = String(v || "").trim().toUpperCase().replace(/^#/, "");
+                if (clean) tokens.add(clean);
+            };
+            if (uid) {
+                addTok(uid);
+                addTok("FS" + String(uid).slice(-4));
+            }
+            addTok(profile.partnerCode);
+            addTok(profile.refCode);
+            addTok(profile.referralCode);
+            addTok(profile.partnerId);
+            addTok(profile.id);
+            return tokens;
+        }
+
+        function belongsToCurrentUser(record, uid, profile = {}) {
+            if (!record) return false;
+            if (uid && String(record.userId || "").trim() === String(uid).trim()) {
+                return true;
+            }
+            const tokens = getUserMatchTokens(uid, profile);
+            const recCodes = [
+                record.partnerCode,
+                record.refCode,
+                record.referralCode,
+                record.partnerId
+            ]
+                .map((v) => String(v || "").trim().toUpperCase().replace(/^#/, ""))
+                .filter(Boolean);
+
+            if (recCodes.some((c) => tokens.has(c))) {
+                return true;
+            }
+
+            const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
+            const recEmail = String(record.partnerEmail || record.email || "").trim().toLowerCase();
+            if (userEmail && recEmail && userEmail === recEmail) {
+                return true;
+            }
+
+            return false;
+        }
+
+        function getWithdrawnTotal(withdrawItems) {
             let sum = 0;
-            (withdrawDocs || []).forEach((dSnap) => {
-                const w = typeof dSnap.data === "function" ? dSnap.data() : dSnap;
+            (withdrawItems || []).forEach((w) => {
                 const st = String(w.status || "Pending").trim().toLowerCase();
                 if (st === "pending" || st === "success" || st === "approved" || st === "completed" || st === "confirm" || st === "confirmed") {
                     sum += Number(w.amount || 0);
@@ -2251,19 +2297,25 @@
         }
 
         window.recalculateEarningsUI = async function() {
-            const cachedUser = window.CURRENT_USER_ID ? readCachedUserDash(window.CURRENT_USER_ID) : null;
-            const cachedLeadsCount = Number(cachedUser?.totalLeads || 0);
+            const uid = window.CURRENT_USER_ID;
+            if (!uid) return;
 
-            if (!window.LEADS_SNAPSHOT_READY && latestLeadDocs.length === 0 && cachedLeadsCount > 0) {
+            if (!window.LEADS_SNAPSHOT_READY && latestLeadItems.length === 0) {
                 return;
             }
+
+            const myLeads = latestLeadItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
+            const myWithdrawals = latestWithdrawItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
+
+            myWithdrawals.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+            window.FINSHARE_WITHDRAWALS = myWithdrawals;
+            window.renderWithdrawalsList();
 
             let totalLeads = 0;
             let confirmedSum = 0;
             let pendingSum = 0;
 
-            latestLeadDocs.forEach((docSnap) => {
-                const d = typeof docSnap.data === "function" ? docSnap.data() : docSnap;
+            myLeads.forEach((d) => {
                 totalLeads += 1;
                 const statusNorm = normalizeLeadStatus(d.status);
                 const amt = resolveLeadAmount(d);
@@ -2274,31 +2326,29 @@
                 }
             });
 
-            const withdrawnTotal = getWithdrawnTotal(latestWithdrawDocs);
+            const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
             const lifetimeTotalEarning = totalLeads > 0 ? confirmedSum : Math.max(Number(latestDbBalance || 0), withdrawnTotal);
             const availableBalance = Math.max(0, lifetimeTotalEarning - withdrawnTotal);
             const finalPending = totalLeads > 0 ? pendingSum : Number(latestDbPending || 0);
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
 
-            if (window.CURRENT_USER_ID) {
-                writeCachedUserDash(window.CURRENT_USER_ID, {
-                    totalLeads,
-                    availableBalance,
-                    lifetimeTotalEarning,
-                    finalPending
-                });
-            }
+            writeCachedUserDash(uid, {
+                totalLeads,
+                availableBalance,
+                lifetimeTotalEarning,
+                finalPending,
+                withdrawals: myWithdrawals
+            });
 
             if (
-                window.CURRENT_USER_ID &&
                 Math.abs(availableBalance - Number(latestDbBalance || 0)) > 0.009 &&
                 Math.abs(availableBalance - Number(lastSyncedBalance ?? -1)) > 0.009
             ) {
                 try {
                     lastSyncedBalance = availableBalance;
                     latestDbBalance = availableBalance;
-                    await setDoc(doc(db, "users", window.CURRENT_USER_ID), {
+                    await setDoc(doc(db, "users", uid), {
                         balance: availableBalance,
                         lifetimeEarnings: lifetimeTotalEarning
                     }, { merge: true });
@@ -2344,6 +2394,7 @@
 
                 await addDoc(collection(db, "withdrawals"), {
                     userId: window.CURRENT_USER_ID,
+                    partnerCode: uData.partnerCode || ("FS" + window.CURRENT_USER_ID.slice(-4).toUpperCase()),
                     userName: uData.name || document.getElementById("displayUserName").innerText || "FinShare Partner",
                     email: uData.email || auth.currentUser?.email || "",
                     phone: uData.phone || "",
@@ -2546,6 +2597,13 @@
             let userEmail = (userCache && userCache.userEmail) || user.email || "-";
             let userPhone = (userCache && userCache.userPhone) || localStorage.getItem("userPhone") || "-";
 
+            activeUserProfile = {
+                id: user.uid,
+                email: userEmail,
+                name: userName,
+                phone: userPhone
+            };
+
             if (userCache) {
                 latestDbBalance = Number(userCache.availableBalance || 0);
                 latestDbPending = Number(userCache.finalPending || 0);
@@ -2571,6 +2629,7 @@
                 const snap = await getDoc(doc(db, "users", user.uid));
                 if (snap.exists()) {
                     const data = snap.data();
+                    activeUserProfile = { id: user.uid, ...data };
 
                     if (data.deletionScheduled) {
                         const deadlineTime = data.deletionDeadline ? new Date(data.deletionDeadline).getTime() : 0;
@@ -2615,6 +2674,7 @@
             onSnapshot(doc(db, "users", user.uid), (uSnap) => {
                 if (uSnap.exists()) {
                     const uData = uSnap.data();
+                    activeUserProfile = { id: user.uid, ...uData };
                     if (typeof uData.balance === "number") latestDbBalance = uData.balance;
                     if (typeof uData.pending === "number") latestDbPending = uData.pending;
                     if (uData.bankDetails) {
@@ -2633,29 +2693,27 @@
                 window.recalculateEarningsUI();
             });
 
-            const leadsQuery = query(collection(db, "leads"), where("userId", "==", user.uid));
-            onSnapshot(leadsQuery, (leadSnap) => {
+            onSnapshot(collection(db, "leads"), (leadSnap) => {
                 window.LEADS_SNAPSHOT_READY = true;
-                latestLeadDocs = leadSnap.docs;
+                const items = [];
+                leadSnap.forEach((d) => {
+                    items.push({ id: d.id, ...d.data() });
+                });
+                latestLeadItems = items;
                 window.recalculateEarningsUI();
             }, (err) => {
                 console.error("Leads snapshot error:", err);
-                if (latestLeadDocs.length > 0) {
+                if (latestLeadItems.length > 0) {
                     window.recalculateEarningsUI();
                 }
             });
 
-            const withdrawQuery = query(collection(db, "withdrawals"), where("userId", "==", user.uid));
-            onSnapshot(withdrawQuery, (wSnap) => {
-                latestWithdrawDocs = wSnap.docs;
+            onSnapshot(collection(db, "withdrawals"), (wSnap) => {
                 const items = [];
                 wSnap.forEach((d) => {
                     items.push({ id: d.id, ...d.data() });
                 });
-                items.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-                window.FINSHARE_WITHDRAWALS = items;
-                writeCachedUserDash(user.uid, { withdrawals: items });
-                window.renderWithdrawalsList();
+                latestWithdrawItems = items;
                 window.recalculateEarningsUI();
             }, (err) => {
                 console.error("Withdrawals snapshot error:", err);
