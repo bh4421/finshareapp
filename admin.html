@@ -1021,15 +1021,16 @@
         return s === "success" || s === "approved" || s === "completed" || s === "confirm" || s === "confirmed";
     }
 
-    async function adjustUserWalletDelta(userId, deltaAmount) {
+    async function adjustUserWalletDelta(userId, deltaAmount, options = {}) {
         if (!userId || !Number.isFinite(deltaAmount) || Math.abs(deltaAmount) < 0.0001) return;
+        const updateLifetime = options.updateLifetime !== false;
         const userRef = doc(db, "users", userId);
         const uSnap = await getDoc(userRef);
         const uData = uSnap.exists() ? uSnap.data() : {};
         const currentBal = Number(uData.balance || 0);
         const currentLifetime = Number(uData.lifetimeEarnings ?? currentBal);
         const nextBal = Math.max(0, Number((currentBal + deltaAmount).toFixed(2)));
-        const nextLifetime = deltaAmount > 0
+        const nextLifetime = updateLifetime
             ? Math.max(0, Number((currentLifetime + deltaAmount).toFixed(2)))
             : currentLifetime;
 
@@ -1276,7 +1277,7 @@
                 });
 
                 if (syncWallet && uid) {
-                    await adjustUserWalletDelta(uid, nextAmt - oldAmt);
+                    await adjustUserWalletDelta(uid, nextAmt - oldAmt, { updateLifetime: true });
                 }
 
                 alert("Lead update ho gayi!");
@@ -1302,7 +1303,7 @@
                 });
 
                 if (syncWallet && uid) {
-                    await adjustUserWalletDelta(uid, oldAmt - nextAmt);
+                    await adjustUserWalletDelta(uid, oldAmt - nextAmt, { updateLifetime: false });
                 }
 
                 alert("Withdrawal request update ho gayi!");
@@ -1321,10 +1322,22 @@
     window.approveWithdrawal = async function(withdrawId) {
         if (!withdrawId) return;
         try {
-            await updateDoc(doc(db, "withdrawals", withdrawId), {
+            const wRef = doc(db, "withdrawals", withdrawId);
+            const snap = await getDoc(wRef);
+            const latest = snap.exists() ? snap.data() : {};
+            const wasSuccess = isSuccessWithdrawalStatus(latest.status);
+            const wAmt = Number(latest.amount || 0);
+            const uid = resolvePartnerUserId(latest);
+
+            await updateDoc(wRef, {
                 status: "Success",
                 approvedAt: new Date().toISOString()
             });
+
+            if (!wasSuccess && uid && wAmt > 0) {
+                await adjustUserWalletDelta(uid, -wAmt, { updateLifetime: false });
+            }
+
             alert("Withdrawal Approve ho gaya aur status Success update ho gaya!");
             await loadWithdrawals();
             await loadUsers();
@@ -1353,7 +1366,7 @@
             });
 
             if (targetUid && !prevConfirmed && finalAmount > 0) {
-                await adjustUserWalletDelta(targetUid, finalAmount);
+                await adjustUserWalletDelta(targetUid, finalAmount, { updateLifetime: true });
             }
 
             alert("Lead Approve ho gaya hai aur wallet balance update ho gaya!");
@@ -1367,12 +1380,25 @@
     window.rejectTask = async function(docId) {
         if (!confirm("Kya aap is lead ko Rejected mark karna chahte hain?")) return;
         try {
-            await updateDoc(doc(db, "leads", docId), {
+            const leadRef = doc(db, "leads", docId);
+            const leadSnap = await getDoc(leadRef);
+            const prevData = leadSnap.exists() ? leadSnap.data() : {};
+            const wasConfirmed = isConfirmedLeadStatus(prevData.status);
+            const prevAmt = wasConfirmed ? getLeadOfferAmount(prevData) : 0;
+            const targetUid = resolvePartnerUserId(prevData);
+
+            await updateDoc(leadRef, {
                 status: "Rejected",
                 rejectedAt: new Date().toISOString()
             });
+
+            if (wasConfirmed && targetUid && prevAmt > 0) {
+                await adjustUserWalletDelta(targetUid, -prevAmt, { updateLifetime: true });
+            }
+
             alert("Lead Rejected mark ho gayi hai.");
             await loadReferrals();
+            await loadUsers();
         } catch (e) {
             alert("Reject karne me error aayi: " + e.message);
         }
@@ -1381,12 +1407,25 @@
     window.expireTask = async function(docId) {
         if (!confirm("Kya aap is lead ko Expired mark karna chahte hain?")) return;
         try {
-            await updateDoc(doc(db, "leads", docId), {
+            const leadRef = doc(db, "leads", docId);
+            const leadSnap = await getDoc(leadRef);
+            const prevData = leadSnap.exists() ? leadSnap.data() : {};
+            const wasConfirmed = isConfirmedLeadStatus(prevData.status);
+            const prevAmt = wasConfirmed ? getLeadOfferAmount(prevData) : 0;
+            const targetUid = resolvePartnerUserId(prevData);
+
+            await updateDoc(leadRef, {
                 status: "Expired",
                 expiredAt: new Date().toISOString()
             });
+
+            if (wasConfirmed && targetUid && prevAmt > 0) {
+                await adjustUserWalletDelta(targetUid, -prevAmt, { updateLifetime: true });
+            }
+
             alert("Lead Expired mark ho gayi hai.");
             await loadReferrals();
+            await loadUsers();
         } catch (e) {
             alert("Expire karne me error aayi: " + e.message);
         }
