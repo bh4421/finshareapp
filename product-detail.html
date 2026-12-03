@@ -192,14 +192,16 @@
             margin-top: 0;
         }
         .desc-steps-list {
-            padding-left: 18px;
+            padding-left: 20px;
             font-size: 13.5px;
             color: #475569;
             line-height: 1.6;
             margin-top: 4px;
+            list-style-type: decimal;
         }
         .desc-steps-list li {
             margin-bottom: 7px;
+            padding-left: 2px;
         }
         .desc-steps-list li:last-child {
             margin-bottom: 0;
@@ -629,13 +631,14 @@
         }
 
         function formatDescriptionHTML(rawDesc) {
-            let text = String(rawDesc || "").trim();
+            const sourceText = Array.isArray(rawDesc) ? rawDesc.join("\n") : String(rawDesc || "");
+            let text = sourceText.trim();
             if (!text) return "";
 
             text = text
                 .replace(/^product\s*(overview|details)\s*[:\-]?\s*/i, "")
                 .replace(/\s+(How\s+It\s+Works)\s*[:\-]?\s*/gi, "\n$1\n")
-                .replace(/\s+(\d+\.\s+)/g, "\n$1");
+                .replace(/(?:^|\s)(\d+[.)])\s+/g, "\n$1 ");
 
             const lines = text
                 .split(/\r?\n/)
@@ -653,8 +656,8 @@
             };
 
             lines.forEach((line) => {
-                if (/^\d+\.\s+/.test(line)) {
-                    stepItems.push(line.replace(/^\d+\.\s+/, ""));
+                if (/^\d+[.)]\s+/.test(line)) {
+                    stepItems.push(line.replace(/^\d+[.)]\s+/, "").trim());
                 } else {
                     flushSteps();
                     if (/^(how\s+it\s+works|step\s+by\s+step\s+process|key\s+highlights)\s*[:\-]?$/i.test(line)) {
@@ -680,7 +683,7 @@
             }
 
             const cleaned = rawList
-                .map((t) => t.replace(/^[-*•]\s*/, "").trim())
+                .map((t) => t.replace(/^(?:[-*•]|\d+[.)])\s*/, "").trim())
                 .filter((t) => t && !/^terms\s*(&|and)\s*conditions\s*[:\-]?$/i.test(t));
 
             if (cleaned.length) {
@@ -807,7 +810,11 @@
 
             const descCard = document.getElementById("detailOverviewCard");
             const descText = document.getElementById("detailDescription");
-            const fullDesc = item.details || item.subtitle || "";
+            const combinedParts = [
+                item.details || item.description || "",
+                item.howItWorks ? `How It Works\n${Array.isArray(item.howItWorks) ? item.howItWorks.join("\n") : item.howItWorks}` : ""
+            ].filter((part) => String(part || "").trim());
+            const fullDesc = combinedParts.join("\n\n") || item.subtitle || "";
             if (fullDesc.trim()) {
                 descText.innerHTML = formatDescriptionHTML(fullDesc);
                 descCard.style.display = "block";
@@ -926,6 +933,7 @@
                         trackingTime: data.trackingTime || data.time || "24 - 72 Hours",
                         confirmationTime: data.confirmationTime || "7 - 21 Working Days",
                         details: data.details || data.description || "",
+                        howItWorks: data.howItWorks || data.steps || "",
                         terms: data.terms || "",
                         shareUrl: data.shareUrl || "https://finshareapp.in"
                     };
