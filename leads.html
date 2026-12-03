@@ -203,18 +203,6 @@
             font-size: 11px;
             color: #64748b;
         }
-        .btn-view-offer {
-            background-color: #16a34a;
-            color: #ffffff;
-            border: none;
-            border-radius: 12px;
-            padding: 10px 13px;
-            font-size: 12.5px;
-            font-weight: 700;
-            cursor: pointer;
-            white-space: nowrap;
-            flex-shrink: 0;
-        }
 
         .toast-bar {
             position: fixed;
@@ -607,7 +595,6 @@
             container.innerHTML = filtered.map((item) => {
                 const stClass = item.status.toLowerCase();
                 const amtText = "₹" + Number(item.amount || 0).toFixed(2);
-                const offerHref = escapeAttr(item.shareUrl || "products.html");
 
                 return `
                     <article class="lead-card">
@@ -624,7 +611,6 @@
                                 </div>
                             </div>
                         </div>
-                        <button class="btn-view-offer" onclick="openOfferLink('${offerHref}')">View Offer</button>
                     </article>
                 `;
             }).join("");
@@ -633,14 +619,6 @@
         function setStatusFilter(status) {
             window.ACTIVE_LEAD_STATUS = status;
             renderLeads();
-        }
-
-        function openOfferLink(url) {
-            if (!url || url === "products.html") {
-                window.location.href = "products.html";
-                return;
-            }
-            window.open(url, "_blank");
         }
 
         function hydrateLeadsFromCache() {
@@ -837,4 +815,3 @@
     </script>
 </body>
 </html>
-
