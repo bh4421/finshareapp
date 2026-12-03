@@ -2332,12 +2332,8 @@
             const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
             const availableBalance = Number(latestDbBalance || 0);
             const computedFromRecords = Number((confirmedSum + withdrawnTotal).toFixed(2));
-            const dbLifetime = Number(latestDbLifetime || 0);
 
-            const lifetimeTotalEarning = Math.max(
-                0,
-                confirmedSum > 0 ? Math.max(dbLifetime, computedFromRecords) : dbLifetime
-            );
+            const lifetimeTotalEarning = Math.max(0, computedFromRecords);
             const finalPending = pendingSum > 0 ? pendingSum : Number(latestDbPending || 0);
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
