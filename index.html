@@ -1498,9 +1498,9 @@
     </div>
 
     <script>
-        const HOME_PRODUCTS_CACHE_KEY = "FINSHARE_HOME_PRODUCTS_CACHE_V2";
-        const USER_DASHBOARD_CACHE_PREFIX = "FINSHARE_USER_DASH_CACHE_V2_";
-        const LAST_UID_KEY = "FINSHARE_LAST_UID_V2";
+        const HOME_PRODUCTS_CACHE_KEY = "FINSHARE_HOME_PRODUCTS_CACHE_V4";
+        const USER_DASHBOARD_CACHE_PREFIX = "FINSHARE_USER_DASH_CACHE_V4_";
+        const LAST_UID_KEY = "FINSHARE_LAST_UID_V4";
 
         const DEFAULT_HOME_PRODUCTS = [
             {
@@ -1778,15 +1778,16 @@
         }
 
         function resolveLeadAmount(data) {
-            const rawAmt = data.amount !== undefined && data.amount !== null && String(data.amount).trim() !== ""
-                ? extractRupeeNumber(data.amount)
-                : (data.payout !== undefined && data.payout !== null && String(data.payout).trim() !== ""
-                    ? extractRupeeNumber(data.payout)
-                    : 0);
-            if (rawAmt > 0) return rawAmt;
+            const candidates = [data.amount, data.payout, data.commission, data.earning, data.reward, data.price];
+            for (const c of candidates) {
+                if (c !== undefined && c !== null && String(c).trim() !== "") {
+                    const n = extractRupeeNumber(c);
+                    if (n > 0) return n;
+                }
+            }
 
             const pid = String(data.productId || "").trim();
-            const titleKey = String(data.productTitle || data.title || data.offerTitle || "").trim().toLowerCase();
+            const titleKey = String(data.productTitle || data.product || data.title || data.offerTitle || "").trim().toLowerCase();
 
             const prodMatch = window.FINSHARE_PRODUCTS.find((p) => {
                 const matchId = pid && String(p.id || "").trim() === pid;
@@ -2213,12 +2214,11 @@
         const db = getFirestore(app);
 
         let latestDbBalance = 0;
+        let latestDbLifetime = 0;
         let latestDbPending = 0;
         let latestLeadItems = [];
         let latestWithdrawItems = [];
         let activeUserProfile = {};
-        let lastSyncedBalance = null;
-        let isSyncingBalance = false;
 
         function cleanCode(val) {
             return String(val || "").trim().toUpperCase().replace(/^#/, "");
@@ -2257,13 +2257,21 @@
                 record.refCode,
                 record.referralCode,
                 record.partnerId,
-                record.code
+                record.code,
+                record.partnerInfo
             ]
                 .map(cleanCode)
                 .filter(Boolean);
 
             if (recCodes.some((c) => tokens.has(c))) {
                 return true;
+            }
+
+            const serializedRecord = JSON.stringify(record).toUpperCase();
+            for (const tok of tokens) {
+                if (tok.length >= 4 && serializedRecord.includes(tok)) {
+                    return true;
+                }
             }
 
             const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
@@ -2292,13 +2300,9 @@
             return Number(sum.toFixed(2));
         }
 
-        window.recalculateEarningsUI = async function() {
+        window.recalculateEarningsUI = function() {
             const uid = window.CURRENT_USER_ID;
             if (!uid) return;
-
-            if (!window.LEADS_SNAPSHOT_READY && latestLeadItems.length === 0) {
-                return;
-            }
 
             const myLeads = latestLeadItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
             const myWithdrawals = latestWithdrawItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
@@ -2326,11 +2330,13 @@
             pendingSum = Number(pendingSum.toFixed(2));
 
             const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
-            const lifetimeTotalEarning = totalLeads > 0
-                ? confirmedSum
-                : Math.max(Number(latestDbBalance || 0), withdrawnTotal);
-            const availableBalance = Math.max(0, Number((lifetimeTotalEarning - withdrawnTotal).toFixed(2)));
-            const finalPending = totalLeads > 0 ? pendingSum : Number(latestDbPending || 0);
+            const availableBalance = Number(latestDbBalance || 0);
+            const lifetimeTotalEarning = Math.max(
+                Number(latestDbLifetime || 0),
+                Number((availableBalance + withdrawnTotal).toFixed(2)),
+                confirmedSum
+            );
+            const finalPending = pendingSum > 0 ? pendingSum : Number(latestDbPending || 0);
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
 
@@ -2349,26 +2355,6 @@
                 finalPending,
                 withdrawals: myWithdrawals
             });
-
-            if (
-                !isSyncingBalance &&
-                Math.abs(availableBalance - Number(latestDbBalance || 0)) > 0.009 &&
-                Math.abs(availableBalance - Number(lastSyncedBalance ?? -1)) > 0.009
-            ) {
-                isSyncingBalance = true;
-                try {
-                    lastSyncedBalance = availableBalance;
-                    latestDbBalance = availableBalance;
-                    await setDoc(doc(db, "users", uid), {
-                        balance: availableBalance,
-                        lifetimeEarnings: lifetimeTotalEarning
-                    }, { merge: true });
-                } catch (e) {
-                    console.error("Balance sync error:", e);
-                } finally {
-                    isSyncingBalance = false;
-                }
-            }
         };
 
         window.submitWithdrawRequest = async function(e) {
@@ -2426,7 +2412,6 @@
 
                 const newBal = Math.max(0, Number((currentBal - amt).toFixed(2)));
                 latestDbBalance = newBal;
-                lastSyncedBalance = newBal;
                 await setDoc(doc(db, "users", window.CURRENT_USER_ID), {
                     balance: newBal
                 }, { merge: true });
@@ -2603,7 +2588,6 @@
             localStorage.setItem("isLoggedIn", "true");
             window.CURRENT_USER_ID = user.uid;
             window.LEADS_SNAPSHOT_READY = false;
-            lastSyncedBalance = null;
 
             const userCache = readCachedUserDash(user.uid);
             let badgeId = (userCache && userCache.displayId) || ("FS" + user.uid.slice(-4).toUpperCase());
@@ -2620,6 +2604,7 @@
 
             if (userCache) {
                 latestDbBalance = Number(userCache.availableBalance || 0);
+                latestDbLifetime = Number(userCache.lifetimeTotalEarning || 0);
                 latestDbPending = Number(userCache.finalPending || 0);
                 applyUserIdentityToUI(userName, badgeId, userEmail, userPhone);
                 applyEarningsNumbersToUI(
@@ -2662,6 +2647,7 @@
                     if (data.email) userEmail = data.email;
                     if (data.phone) userPhone = data.phone;
                     if (typeof data.balance === "number") latestDbBalance = data.balance;
+                    if (typeof data.lifetimeEarnings === "number") latestDbLifetime = data.lifetimeEarnings;
                     if (typeof data.pending === "number") latestDbPending = data.pending;
 
                     if (data.bankDetails) {
@@ -2692,6 +2678,7 @@
                     activeUserProfile = { id: user.uid, ...uData };
                     badgeId = cleanCode(uData.partnerCode || uData.refCode || uData.partnerId || badgeId);
                     if (typeof uData.balance === "number") latestDbBalance = uData.balance;
+                    if (typeof uData.lifetimeEarnings === "number") latestDbLifetime = uData.lifetimeEarnings;
                     if (typeof uData.pending === "number") latestDbPending = uData.pending;
                     if (uData.bankDetails) {
                         renderBankCardUI(uData.bankDetails);
