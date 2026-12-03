@@ -1753,6 +1753,7 @@
         window.CURRENT_USER_BANK = null;
         window.FINSHARE_WITHDRAWALS = [];
         window.LEADS_SNAPSHOT_READY = false;
+        window.WITHDRAWALS_SNAPSHOT_READY = false;
 
         function hasBankAccountAdded(bankData) {
             if (!bankData || typeof bankData !== "object") return false;
@@ -2304,11 +2305,19 @@
             const uid = window.CURRENT_USER_ID;
             if (!uid) return;
 
+            const dashCache = readCachedUserDash(uid);
             const myLeads = latestLeadItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
             const myWithdrawals = latestWithdrawItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
 
             myWithdrawals.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-            window.FINSHARE_WITHDRAWALS = myWithdrawals;
+
+            if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
+                window.FINSHARE_WITHDRAWALS = myWithdrawals;
+            } else if (dashCache && Array.isArray(dashCache.withdrawals) && dashCache.withdrawals.length > 0) {
+                window.FINSHARE_WITHDRAWALS = dashCache.withdrawals;
+            } else {
+                window.FINSHARE_WITHDRAWALS = myWithdrawals;
+            }
             window.renderWithdrawalsList();
 
             let totalLeads = 0;
@@ -2326,13 +2335,30 @@
                 }
             });
 
+            if (!window.LEADS_SNAPSHOT_READY && myLeads.length === 0 && dashCache && Number(dashCache.totalLeads || 0) > 0) {
+                totalLeads = Number(dashCache.totalLeads || 0);
+            }
+
             confirmedSum = Number(confirmedSum.toFixed(2));
             pendingSum = Number(pendingSum.toFixed(2));
 
-            const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
             const availableBalance = Number(latestDbBalance || 0);
-            const lifetimeTotalEarning = Math.max(0, Number((availableBalance + withdrawnTotal).toFixed(2)));
-            const finalPending = pendingSum > 0 ? pendingSum : Number(latestDbPending || 0);
+
+            let lifetimeTotalEarning = 0;
+            if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
+                const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
+                lifetimeTotalEarning = Math.max(0, Number((availableBalance + withdrawnTotal).toFixed(2)));
+            } else if (dashCache && Number(dashCache.lifetimeTotalEarning || 0) > 0) {
+                lifetimeTotalEarning = Number(dashCache.lifetimeTotalEarning || 0);
+            } else if (Number(latestDbLifetime || 0) > 0) {
+                lifetimeTotalEarning = Number(latestDbLifetime || 0);
+            }
+
+            const finalPending = pendingSum > 0
+                ? pendingSum
+                : (Number(latestDbPending || 0) > 0
+                    ? Number(latestDbPending || 0)
+                    : (!window.LEADS_SNAPSHOT_READY && dashCache ? Number(dashCache.finalPending || 0) : 0));
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
 
@@ -2343,14 +2369,19 @@
                 ("FS" + String(uid).slice(-4).toUpperCase())
             );
 
-            writeCachedUserDash(uid, {
+            const cacheUpdate = {
                 displayId: resolvedDisplayId,
-                totalLeads,
                 availableBalance,
-                lifetimeTotalEarning,
-                finalPending,
-                withdrawals: myWithdrawals
-            });
+                finalPending
+            };
+            if (window.LEADS_SNAPSHOT_READY || totalLeads > 0) {
+                cacheUpdate.totalLeads = totalLeads;
+            }
+            if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
+                cacheUpdate.lifetimeTotalEarning = lifetimeTotalEarning;
+                cacheUpdate.withdrawals = myWithdrawals;
+            }
+            writeCachedUserDash(uid, cacheUpdate);
         };
 
         window.submitWithdrawRequest = async function(e) {
@@ -2584,6 +2615,7 @@
             localStorage.setItem("isLoggedIn", "true");
             window.CURRENT_USER_ID = user.uid;
             window.LEADS_SNAPSHOT_READY = false;
+            window.WITHDRAWALS_SNAPSHOT_READY = false;
 
             const userCache = readCachedUserDash(user.uid);
             let badgeId = (userCache && userCache.displayId) || ("FS" + user.uid.slice(-4).toUpperCase());
@@ -2709,6 +2741,7 @@
             });
 
             onSnapshot(collection(db, "withdrawals"), (wSnap) => {
+                window.WITHDRAWALS_SNAPSHOT_READY = true;
                 const items = [];
                 wSnap.forEach((d) => {
                     items.push({ id: d.id, ...d.data() });
@@ -2717,6 +2750,9 @@
                 window.recalculateEarningsUI();
             }, (err) => {
                 console.error("Withdrawals snapshot error:", err);
+                if (latestWithdrawItems.length > 0) {
+                    window.recalculateEarningsUI();
+                }
             });
         });
 
