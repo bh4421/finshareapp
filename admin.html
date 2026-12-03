@@ -48,7 +48,7 @@
         .btn-reject:hover { background: #b91c1c; }
         .btn-expire { background: #64748b; color: white; border: none; padding: 5px 8px; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 11.5px; }
         .btn-expire:hover { background: #475569; }
-        .action-group { display: flex; gap: 5px; flex-wrap: wrap; }
+        .action-group { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
         .btn-edit-mini { background: #eff6ff; color: #1a73e8; border: 1px solid #bfdbfe; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11.5px; font-weight: 700; }
         .btn-edit-mini:hover { background: #dbeafe; }
         .btn-del-mini { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 11.5px; font-weight: 700; }
@@ -837,13 +837,20 @@
                         <td>${p.showOnHome ? "Yes" : "No"}</td>
                         <td>
                             <div class="action-group">
-                                <button type="button" class="btn-edit-mini" onclick="editProductById('${esc(p.id)}')">Edit</button>
-                                <button type="button" class="btn-del-mini" onclick="deleteProductById('${esc(p.id)}')">Delete</button>
+                                <button type="button" class="btn-edit-mini" data-prod-edit="${esc(p.id)}">Edit</button>
+                                <button type="button" class="btn-del-mini" data-prod-del="${esc(p.id)}">Delete</button>
                             </div>
                         </td>
                     </tr>
                 `;
             }).join("");
+
+            tbody.querySelectorAll("[data-prod-edit]").forEach((btn) => {
+                btn.addEventListener("click", () => window.editProductById(btn.dataset.prodEdit));
+            });
+            tbody.querySelectorAll("[data-prod-del]").forEach((btn) => {
+                btn.addEventListener("click", () => window.deleteProductById(btn.dataset.prodDel));
+            });
         } catch (err) {
             tbody.innerHTML = "<tr><td colspan='6' style='color:red;'>Products load karne mein error!</td></tr>";
         }
@@ -959,7 +966,7 @@
                 allUsersMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
             });
 
-            Object.values(allUsersMap).forEach((u) => {
+            tbody.innerHTML = Object.values(allUsersMap).map((u) => {
                 const uid = u.id;
                 const bankHtml = formatFullBankHtml(u.bankDetails, u.bankAccount);
                 const contactHtml = formatContactHtml(u.phone, u.email);
@@ -973,12 +980,12 @@
 
                 const actionButtons = `
                     <div class="action-group">
-                        <button type="button" class="btn-approve" onclick="setUserAccountStatus('${esc(uid)}', 'Approved')">Approve</button>
-                        <button type="button" class="btn-expire" onclick="setUserAccountStatus('${esc(uid)}', 'Pending')">Pending</button>
+                        <button type="button" class="btn-approve" data-user-status="${esc(uid)}" data-status-val="Approved">Approve</button>
+                        <button type="button" class="btn-expire" data-user-status="${esc(uid)}" data-status-val="Pending">Pending</button>
                     </div>
                 `;
 
-                tbody.innerHTML += `
+                return `
                     <tr>
                         <td>
                             <strong>${esc(u.name || "N/A")}</strong>
@@ -991,6 +998,12 @@
                         <td>${actionButtons}</td>
                     </tr>
                 `;
+            }).join("");
+
+            tbody.querySelectorAll("[data-user-status]").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    window.setUserAccountStatus(btn.dataset.userStatus, btn.dataset.statusVal);
+                });
             });
         } catch (e) {
             tbody.innerHTML = "<tr><td colspan='6' style='color:red;'>Error loading users!</td></tr>";
@@ -1057,7 +1070,7 @@
             });
             allLeadsList.sort((a, b) => getRecordSortKey(b) - getRecordSortKey(a));
 
-            allLeadsList.forEach((ref) => {
+            tbody.innerHTML = allLeadsList.map((ref) => {
                 const statusLower = String(ref.status || "Pending").toLowerCase();
                 const isPending = statusLower === "pending";
                 const amt = getLeadOfferAmount(ref);
@@ -1088,23 +1101,23 @@
                 ].filter(Boolean).join(" • ");
 
                 const amtCell = isPending
-                    ? `₹ <input type="number" min="0" step="1" class="amt-input-mini" id="leadAmt-${esc(ref.id)}" value="${amt}" />`
+                    ? `₹ <input type="number" min="0" step="1" class="amt-input-mini" id="leadAmt-${esc(ref.id)}" value="${esc(amt)}" />`
                     : `₹${esc(amt)}`;
 
-                const editBtn = `<button type="button" class="btn-edit-mini" onclick="openEditLeadModal('${esc(ref.id)}')">Edit</button>`;
+                const editBtn = `<button type="button" class="btn-edit-mini" data-lead-edit="${esc(ref.id)}">Edit</button>`;
 
                 const actionBtn = isPending
                     ? `
                         <div class="action-group">
-                            <button type="button" class="btn-approve" onclick="approveTask('${esc(ref.id)}', '${esc(resolvedUid)}', ${amt})">Approve</button>
-                            <button type="button" class="btn-reject" onclick="rejectTask('${esc(ref.id)}')">Reject</button>
-                            <button type="button" class="btn-expire" onclick="expireTask('${esc(ref.id)}')">Expire</button>
+                            <button type="button" class="btn-approve" data-lead-approve="${esc(ref.id)}" data-uid="${esc(resolvedUid)}" data-amt="${esc(amt)}">Approve</button>
+                            <button type="button" class="btn-reject" data-lead-reject="${esc(ref.id)}">Reject</button>
+                            <button type="button" class="btn-expire" data-lead-expire="${esc(ref.id)}">Expire</button>
                             ${editBtn}
                         </div>
                     `
                     : `<div class="action-group"><span>Done</span>${editBtn}</div>`;
 
-                tbody.innerHTML += `
+                return `
                     <tr>
                         <td>
                             <strong>${esc(partnerMain)}</strong>
@@ -1120,6 +1133,21 @@
                         <td>${actionBtn}</td>
                     </tr>
                 `;
+            }).join("");
+
+            tbody.querySelectorAll("[data-lead-approve]").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    window.approveTask(btn.dataset.leadApprove, btn.dataset.uid, Number(btn.dataset.amt || 0));
+                });
+            });
+            tbody.querySelectorAll("[data-lead-reject]").forEach((btn) => {
+                btn.addEventListener("click", () => window.rejectTask(btn.dataset.leadReject));
+            });
+            tbody.querySelectorAll("[data-lead-expire]").forEach((btn) => {
+                btn.addEventListener("click", () => window.expireTask(btn.dataset.leadExpire));
+            });
+            tbody.querySelectorAll("[data-lead-edit]").forEach((btn) => {
+                btn.addEventListener("click", () => window.openEditLeadModal(btn.dataset.leadEdit));
             });
         } catch (e) {
             tbody.innerHTML = "<tr><td colspan='6' style='color:red;'>Error loading leads!</td></tr>";
@@ -1153,10 +1181,10 @@
                 const bankHtml = formatFullBankHtml(w.bankDetails, w.bankSummary);
                 const amtText = "₹" + Number(w.amount || 0).toFixed(2);
                 const recordDateTime = formatRecordDateTime(w);
-                const editBtn = `<button type="button" class="btn-edit-mini" onclick="openEditWithdrawalModal('${esc(w.id)}')">Edit</button>`;
+                const editBtn = `<button type="button" class="btn-edit-mini" data-wd-edit="${esc(w.id)}">Edit</button>`;
 
                 const actionHtml = !isSuccess
-                    ? `<div class="action-group"><button type="button" class="btn-approve" onclick="approveWithdrawal('${esc(w.id)}')">Approve</button>${editBtn}</div>`
+                    ? `<div class="action-group"><button type="button" class="btn-approve" data-wd-approve="${esc(w.id)}">Approve</button>${editBtn}</div>`
                     : `<div class="action-group"><span>Success</span>${editBtn}</div>`;
 
                 return `
@@ -1173,6 +1201,13 @@
                     </tr>
                 `;
             }).join("");
+
+            tbody.querySelectorAll("[data-wd-approve]").forEach((btn) => {
+                btn.addEventListener("click", () => window.approveWithdrawal(btn.dataset.wdApprove));
+            });
+            tbody.querySelectorAll("[data-wd-edit]").forEach((btn) => {
+                btn.addEventListener("click", () => window.openEditWithdrawalModal(btn.dataset.wdEdit));
+            });
         } catch (e) {
             tbody.innerHTML = "<tr><td colspan='5' style='color:red;'>Withdrawal requests load karne mein error!</td></tr>";
         }
@@ -1486,7 +1521,6 @@
             if (!dashboardLoaded) {
                 dashboardLoaded = true;
                 await loadProductsAdmin();
-                await loadUsers();
                 await loadReferrals();
                 await loadWithdrawals();
                 await loadUsers();
