@@ -1499,8 +1499,8 @@
 
     <script>
         const HOME_PRODUCTS_CACHE_KEY = "FINSHARE_HOME_PRODUCTS_CACHE_V2";
-        const USER_DASHBOARD_CACHE_PREFIX = "FINSHARE_USER_DASH_CACHE_V1_";
-        const LAST_UID_KEY = "FINSHARE_LAST_UID_V1";
+        const USER_DASHBOARD_CACHE_PREFIX = "FINSHARE_USER_DASH_CACHE_V2_";
+        const LAST_UID_KEY = "FINSHARE_LAST_UID_V2";
 
         const DEFAULT_HOME_PRODUCTS = [
             {
@@ -1510,7 +1510,7 @@
                 category: "Demat",
                 title: "Angel One Demat",
                 subtitle: "Free Demat + 1st Trade",
-                profitText: "Earn ₹750",
+                profitText: "Earn ₹200",
                 trackingTime: "24 - 72 Hours",
                 confirmationTime: "7 - 15 Working Days",
                 details: "Referred user ko aapke link se Angel One Demat account open karke first trade complete karna hoga.",
@@ -1626,12 +1626,12 @@
         ];
 
         const DEFAULT_OFFER_AMOUNTS = {
-            "angel-one-demat": 750,
+            "angel-one-demat": 200,
             "kotak-811-bank": 450,
             "smallcase": 300,
             "jainam": 300,
             "upstox": 200,
-            "angel-one": 150,
+            "angel-one": 200,
             "axis-cc": 900,
             "instant-loan": 0,
             "bond-invest": 1200,
@@ -1639,12 +1639,12 @@
         };
 
         const DEFAULT_OFFER_AMOUNTS_BY_TITLE = {
-            "angel one demat": 750,
+            "angel one demat": 200,
             "kotak 811 savings": 450,
             "smallcase": 300,
             "jainam": 300,
             "upstox": 200,
-            "angel one": 150,
+            "angel one": 200,
             "axis rewards card": 900,
             "fixed income bonds": 1200,
             "partner referral bonus": 300
@@ -1694,13 +1694,16 @@
             return "₹" + num.toFixed(2);
         }
 
-        function applyUserIdentityToUI(userName, shortId, userEmail, userPhone) {
+        function applyUserIdentityToUI(userName, displayBadgeId, userEmail, userPhone) {
             const initials = String(userName || "FS")
                 .split(" ")
                 .filter(Boolean)
                 .slice(0, 2)
                 .map((part) => part[0].toUpperCase())
                 .join("") || "FS";
+
+            const cleanId = String(displayBadgeId || "").trim().replace(/^#/, "");
+            const formattedId = cleanId ? `#${cleanId}` : "#FS8892";
 
             const avatarEl = document.getElementById("avatarInitials");
             const nameEl = document.getElementById("displayUserName");
@@ -1712,9 +1715,9 @@
 
             if (avatarEl && avatarEl.innerText !== initials) avatarEl.innerText = initials;
             if (nameEl && nameEl.innerText !== userName) nameEl.innerText = userName;
-            if (idEl && idEl.innerText !== `ID: ${shortId}`) idEl.innerText = `ID: ${shortId}`;
+            if (idEl && idEl.innerText !== `ID: ${formattedId}`) idEl.innerText = `ID: ${formattedId}`;
             if (accNameEl && accNameEl.innerText !== userName) accNameEl.innerText = userName;
-            if (accIdEl && accIdEl.innerText !== shortId) accIdEl.innerText = shortId;
+            if (accIdEl && accIdEl.innerText !== formattedId) accIdEl.innerText = formattedId;
             if (userEmail && accEmailEl && accEmailEl.innerText !== userEmail) accEmailEl.innerText = userEmail;
             if (userPhone && accPhoneEl && accPhoneEl.innerText !== userPhone) accPhoneEl.innerText = userPhone;
         }
@@ -1768,7 +1771,7 @@
 
         function normalizeLeadStatus(raw) {
             const s = String(raw || "Pending").trim().toLowerCase();
-            if (s === "confirm" || s === "confirmed" || s === "approved" || s === "completed") return "Confirm";
+            if (s === "confirm" || s === "confirmed" || s === "approved" || s === "completed" || s === "complete") return "Confirm";
             if (s === "rejected" || s === "reject") return "Rejected";
             if (s === "expired" || s === "expire") return "Expired";
             return "Pending";
@@ -1777,11 +1780,13 @@
         function resolveLeadAmount(data) {
             const rawAmt = data.amount !== undefined && data.amount !== null && String(data.amount).trim() !== ""
                 ? extractRupeeNumber(data.amount)
-                : 0;
+                : (data.payout !== undefined && data.payout !== null && String(data.payout).trim() !== ""
+                    ? extractRupeeNumber(data.payout)
+                    : 0);
             if (rawAmt > 0) return rawAmt;
 
             const pid = String(data.productId || "").trim();
-            const titleKey = String(data.productTitle || data.title || "").trim().toLowerCase();
+            const titleKey = String(data.productTitle || data.title || data.offerTitle || "").trim().toLowerCase();
 
             const prodMatch = window.FINSHARE_PRODUCTS.find((p) => {
                 const matchId = pid && String(p.id || "").trim() === pid;
@@ -1891,7 +1896,7 @@
             }
             box.innerHTML = list.map((w) => {
                 const st = String(w.status || "Pending");
-                const isSuccess = ["success", "approved", "confirm", "confirmed"].includes(st.trim().toLowerCase());
+                const isSuccess = ["success", "approved", "confirm", "confirmed", "completed"].includes(st.trim().toLowerCase());
                 const badgeStyle = isSuccess
                     ? "background:#dcfce7;color:#15803d;"
                     : "background:#fef3c7;color:#b45309;";
@@ -1956,24 +1961,6 @@
                 } catch (e) {}
             }
             window.location.href = `product-detail.html?id=${encodeURIComponent(productId)}`;
-        }
-
-        function buildHomeTrackedLink(item) {
-            const baseUrl = item.shareUrl || "https://finshareapp.in";
-            const uid = window.CURRENT_USER_ID || "";
-            if (!uid) return baseUrl;
-
-            try {
-                const goUrl = new URL("go.html", window.location.origin + window.location.pathname.replace(/[^/]*$/, ""));
-                goUrl.searchParams.set("ref", uid);
-                if (item.id) goUrl.searchParams.set("pid", item.id);
-                if (item.title) goUrl.searchParams.set("title", item.title);
-                goUrl.searchParams.set("url", baseUrl);
-                return goUrl.toString();
-            } catch (e) {
-                const sep = baseUrl.includes("?") ? "&" : "?";
-                return `${baseUrl}${sep}ref=${encodeURIComponent(uid)}`;
-            }
         }
 
         function renderHomeProducts() {
@@ -2136,15 +2123,6 @@
             }
         }
 
-        async function copyOfferLink(url) {
-            try {
-                await navigator.clipboard.writeText(url);
-                showToast("Offer link copied!");
-            } catch (e) {
-                showToast(url);
-            }
-        }
-
         function handleWithdraw() {
             if (!hasBankAccountAdded(window.CURRENT_USER_BANK)) {
                 showToast("Please add your bank account details in the Account tab before requesting a withdrawal.");
@@ -2175,10 +2153,10 @@
                 const cached = readCachedUserDash(lastUid);
                 if (!cached) return;
 
-                const shortId = cached.shortId || ("#FS" + lastUid.slice(-4).toUpperCase());
+                const badgeId = cached.displayId || ("FS" + lastUid.slice(-4).toUpperCase());
                 applyUserIdentityToUI(
                     cached.userName || localStorage.getItem("userName") || "FinShare Partner",
-                    shortId,
+                    badgeId,
                     cached.userEmail || "-",
                     cached.userPhone || localStorage.getItem("userPhone") || "-"
                 );
@@ -2242,11 +2220,15 @@
         let lastSyncedBalance = null;
         let isSyncingBalance = false;
 
+        function cleanCode(val) {
+            return String(val || "").trim().toUpperCase().replace(/^#/, "");
+        }
+
         function getUserMatchTokens(uid, profile = {}) {
             const tokens = new Set();
             const addTok = (v) => {
-                const clean = String(v || "").trim().toUpperCase().replace(/^#/, "");
-                if (clean) tokens.add(clean);
+                const c = cleanCode(v);
+                if (c) tokens.add(c);
             };
             if (uid) {
                 addTok(uid);
@@ -2256,23 +2238,28 @@
             addTok(profile.refCode);
             addTok(profile.referralCode);
             addTok(profile.partnerId);
+            addTok(profile.code);
             addTok(profile.id);
             return tokens;
         }
 
         function belongsToCurrentUser(record, uid, profile = {}) {
             if (!record) return false;
-            if (uid && String(record.userId || "").trim() === String(uid).trim()) {
+
+            const recUid = String(record.userId || record.uid || "").trim();
+            if (uid && recUid && recUid === String(uid).trim()) {
                 return true;
             }
+
             const tokens = getUserMatchTokens(uid, profile);
             const recCodes = [
                 record.partnerCode,
                 record.refCode,
                 record.referralCode,
-                record.partnerId
+                record.partnerId,
+                record.code
             ]
-                .map((v) => String(v || "").trim().toUpperCase().replace(/^#/, ""))
+                .map(cleanCode)
                 .filter(Boolean);
 
             if (recCodes.some((c) => tokens.has(c))) {
@@ -2280,8 +2267,14 @@
             }
 
             const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
-            const recEmail = String(record.partnerEmail || record.email || "").trim().toLowerCase();
+            const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
             if (userEmail && recEmail && userEmail === recEmail) {
+                return true;
+            }
+
+            const userPhone = String(profile.phone || profile.mobile || localStorage.getItem("userPhone") || "").replace(/\D/g, "").slice(-10);
+            const recPhone = String(record.partnerPhone || record.phone || record.mobile || "").replace(/\D/g, "").slice(-10);
+            if (userPhone && recPhone && userPhone === recPhone) {
                 return true;
             }
 
@@ -2341,7 +2334,15 @@
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
 
+            const resolvedDisplayId = cleanCode(
+                activeUserProfile.partnerCode ||
+                activeUserProfile.refCode ||
+                activeUserProfile.partnerId ||
+                ("FS" + String(uid).slice(-4).toUpperCase())
+            );
+
             writeCachedUserDash(uid, {
+                displayId: resolvedDisplayId,
                 totalLeads,
                 availableBalance,
                 lifetimeTotalEarning,
@@ -2603,9 +2604,9 @@
             window.CURRENT_USER_ID = user.uid;
             window.LEADS_SNAPSHOT_READY = false;
             lastSyncedBalance = null;
-            const shortId = "#FS" + user.uid.slice(-4).toUpperCase();
 
             const userCache = readCachedUserDash(user.uid);
+            let badgeId = (userCache && userCache.displayId) || ("FS" + user.uid.slice(-4).toUpperCase());
             let userName = (userCache && userCache.userName) || user.displayName || localStorage.getItem("userName") || "FinShare Partner";
             let userEmail = (userCache && userCache.userEmail) || user.email || "-";
             let userPhone = (userCache && userCache.userPhone) || localStorage.getItem("userPhone") || "-";
@@ -2620,7 +2621,7 @@
             if (userCache) {
                 latestDbBalance = Number(userCache.availableBalance || 0);
                 latestDbPending = Number(userCache.finalPending || 0);
-                applyUserIdentityToUI(userName, shortId, userEmail, userPhone);
+                applyUserIdentityToUI(userName, badgeId, userEmail, userPhone);
                 applyEarningsNumbersToUI(
                     Number(userCache.totalLeads || 0),
                     Number(userCache.availableBalance || 0),
@@ -2656,6 +2657,7 @@
                         }
                     }
 
+                    badgeId = cleanCode(data.partnerCode || data.refCode || data.partnerId || badgeId);
                     if (data.name) userName = data.name;
                     if (data.email) userEmail = data.email;
                     if (data.phone) userPhone = data.phone;
@@ -2671,7 +2673,7 @@
                     }
 
                     writeCachedUserDash(user.uid, {
-                        shortId,
+                        displayId: badgeId,
                         userName,
                         userEmail,
                         userPhone,
@@ -2682,12 +2684,13 @@
                 console.error("Firestore read error:", err);
             }
 
-            applyUserIdentityToUI(userName, shortId, userEmail, userPhone);
+            applyUserIdentityToUI(userName, badgeId, userEmail, userPhone);
 
             onSnapshot(doc(db, "users", user.uid), (uSnap) => {
                 if (uSnap.exists()) {
                     const uData = uSnap.data();
                     activeUserProfile = { id: user.uid, ...uData };
+                    badgeId = cleanCode(uData.partnerCode || uData.refCode || uData.partnerId || badgeId);
                     if (typeof uData.balance === "number") latestDbBalance = uData.balance;
                     if (typeof uData.pending === "number") latestDbPending = uData.pending;
                     if (uData.bankDetails) {
@@ -2695,8 +2698,9 @@
                         writeCachedUserDash(user.uid, { bankDetails: uData.bankDetails });
                     }
                     if (uData.name) {
-                        applyUserIdentityToUI(uData.name, shortId, uData.email || userEmail, uData.phone || userPhone);
+                        applyUserIdentityToUI(uData.name, badgeId, uData.email || userEmail, uData.phone || userPhone);
                         writeCachedUserDash(user.uid, {
+                            displayId: badgeId,
                             userName: uData.name,
                             userEmail: uData.email || userEmail,
                             userPhone: uData.phone || userPhone
