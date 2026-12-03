@@ -1775,8 +1775,10 @@
         }
 
         function resolveLeadAmount(data) {
-            const savedAmt = Number(data.amount || 0);
-            if (savedAmt > 0) return savedAmt;
+            const rawAmt = data.amount !== undefined && data.amount !== null && String(data.amount).trim() !== ""
+                ? extractRupeeNumber(data.amount)
+                : 0;
+            if (rawAmt > 0) return rawAmt;
 
             const pid = String(data.productId || "").trim();
             const titleKey = String(data.productTitle || data.title || "").trim().toLowerCase();
@@ -2238,6 +2240,7 @@
         let latestWithdrawItems = [];
         let activeUserProfile = {};
         let lastSyncedBalance = null;
+        let isSyncingBalance = false;
 
         function getUserMatchTokens(uid, profile = {}) {
             const tokens = new Set();
@@ -2293,7 +2296,7 @@
                     sum += Number(w.amount || 0);
                 }
             });
-            return sum;
+            return Number(sum.toFixed(2));
         }
 
         window.recalculateEarningsUI = async function() {
@@ -2326,9 +2329,14 @@
                 }
             });
 
+            confirmedSum = Number(confirmedSum.toFixed(2));
+            pendingSum = Number(pendingSum.toFixed(2));
+
             const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
-            const lifetimeTotalEarning = totalLeads > 0 ? confirmedSum : Math.max(Number(latestDbBalance || 0), withdrawnTotal);
-            const availableBalance = Math.max(0, lifetimeTotalEarning - withdrawnTotal);
+            const lifetimeTotalEarning = totalLeads > 0
+                ? confirmedSum
+                : Math.max(Number(latestDbBalance || 0), withdrawnTotal);
+            const availableBalance = Math.max(0, Number((lifetimeTotalEarning - withdrawnTotal).toFixed(2)));
             const finalPending = totalLeads > 0 ? pendingSum : Number(latestDbPending || 0);
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
@@ -2342,9 +2350,11 @@
             });
 
             if (
+                !isSyncingBalance &&
                 Math.abs(availableBalance - Number(latestDbBalance || 0)) > 0.009 &&
                 Math.abs(availableBalance - Number(lastSyncedBalance ?? -1)) > 0.009
             ) {
+                isSyncingBalance = true;
                 try {
                     lastSyncedBalance = availableBalance;
                     latestDbBalance = availableBalance;
@@ -2354,6 +2364,8 @@
                     }, { merge: true });
                 } catch (e) {
                     console.error("Balance sync error:", e);
+                } finally {
+                    isSyncingBalance = false;
                 }
             }
         };
@@ -2411,7 +2423,7 @@
                     createdAt: now.toISOString()
                 });
 
-                const newBal = Math.max(0, currentBal - amt);
+                const newBal = Math.max(0, Number((currentBal - amt).toFixed(2)));
                 latestDbBalance = newBal;
                 lastSyncedBalance = newBal;
                 await setDoc(doc(db, "users", window.CURRENT_USER_ID), {
@@ -2590,6 +2602,7 @@
             localStorage.setItem("isLoggedIn", "true");
             window.CURRENT_USER_ID = user.uid;
             window.LEADS_SNAPSHOT_READY = false;
+            lastSyncedBalance = null;
             const shortId = "#FS" + user.uid.slice(-4).toUpperCase();
 
             const userCache = readCachedUserDash(user.uid);
