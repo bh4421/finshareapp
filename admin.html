@@ -22,7 +22,14 @@
         .card-body.collapsed { display: none; }
         .field { margin-bottom: 11px; }
         label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px; color: #334155; }
+        .label-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+        .label-row label { margin-bottom: 0; }
+        .fmt-mini-btns { display: inline-flex; gap: 6px; }
+        .btn-fmt-mini { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; }
+        .btn-fmt-mini:hover { background: #dbeafe; }
+        .fmt-hint { display: block; font-size: 11px; color: #64748b; margin-top: 4px; line-height: 1.35; }
         input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; }
+        textarea { resize: vertical; line-height: 1.5; }
         .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         @media (max-width: 600px) { .grid-2 { grid-template-columns: 1fr; } }
         .check-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 12px; font-size: 13px; font-weight: 600; }
@@ -183,13 +190,20 @@
                     </div>
 
                     <div class="field">
-                        <label>Product Details</label>
-                        <input type="text" id="prodDetails" placeholder="Offer overview for detail page" />
+                        <div class="label-row">
+                            <label for="prodDetails">Product Details</label>
+                            <div class="fmt-mini-btns">
+                                <button type="button" class="btn-fmt-mini" onclick="insertDetailsMarker('bold')">+ Bold (**word**)</button>
+                                <button type="button" class="btn-fmt-mini" onclick="insertDetailsMarker('bigBold')">+ Big Bold (^^word^^)</button>
+                            </div>
+                        </div>
+                        <textarea id="prodDetails" rows="6" placeholder="Har point nayi line mein likhein...&#10;&#10;Extra space ke liye ek blank line chhodein.&#10;Bold ke liye **word** aur bada-bold ke liye ^^word^^ likhein."></textarea>
+                        <span class="fmt-hint">Tip: Har line bullet banti hai, blank line se extra gap aata hai, <code>**word**</code> se Bold aur <code>^^word^^</code> se thoda Bada + Bold dikhta hai.</span>
                     </div>
 
                     <div class="field">
                         <label>Terms & Conditions (Har point nayi line mein likhein)</label>
-                        <textarea id="prodTerms" rows="2" placeholder="Step 1...&#10;Step 2..."></textarea>
+                        <textarea id="prodTerms" rows="3" placeholder="Step 1...&#10;Step 2..."></textarea>
                     </div>
 
                     <label class="check-row">
@@ -514,6 +528,25 @@
         if (btnEl) btnEl.innerText = isCollapsed ? "Show" : "Hide";
     };
 
+    window.insertDetailsMarker = function(mode) {
+        const ta = document.getElementById("prodDetails");
+        if (!ta) return;
+        const start = ta.selectionStart ?? ta.value.length;
+        const end = ta.selectionEnd ?? ta.value.length;
+        const selected = ta.value.slice(start, end);
+        const placeholder = mode === "bigBold" ? "word" : "word";
+        const wrapOpen = mode === "bigBold" ? "^^" : "**";
+        const wrapClose = mode === "bigBold" ? "^^" : "**";
+        const inner = selected || placeholder;
+        const inserted = `${wrapOpen}${inner}${wrapClose}`;
+
+        ta.value = ta.value.slice(0, start) + inserted + ta.value.slice(end);
+        ta.focus();
+        const cursorStart = start + wrapOpen.length;
+        const cursorEnd = cursorStart + inner.length;
+        ta.setSelectionRange(cursorStart, cursorEnd);
+    };
+
     function esc(val) {
         return String(val || "")
             .replace(/&/g, "&amp;")
@@ -647,7 +680,7 @@
         document.getElementById("prodOrder").value = typeof p.order === "number" ? p.order : 1;
         document.getElementById("prodTrackingTime").value = p.trackingTime || "24 - 72 Hours";
         document.getElementById("prodConfirmTime").value = p.confirmationTime || "7 - 15 Working Days";
-        document.getElementById("prodDetails").value = p.details || "";
+        document.getElementById("prodDetails").value = Array.isArray(p.details) ? p.details.join("\n") : (p.details || "");
         document.getElementById("prodTerms").value = Array.isArray(p.terms) ? p.terms.join("\n") : (p.terms || "");
         document.getElementById("prodShowOnHome").checked = p.showOnHome === true;
         saveProdBtn.innerText = "Update Product";
@@ -671,7 +704,8 @@
         const orderVal = Number(document.getElementById("prodOrder").value || 1);
         const trackingTimeVal = document.getElementById("prodTrackingTime").value.trim() || "24 - 72 Hours";
         const confirmTimeVal = document.getElementById("prodConfirmTime").value.trim() || "7 - 15 Working Days";
-        const detailsVal = document.getElementById("prodDetails").value.trim();
+        // Andar ki lines/spaces aur blank lines preserve rakhein
+        const detailsVal = document.getElementById("prodDetails").value.replace(/^\s*\n+|\n+\s*$/g, "");
         const termsLines = document.getElementById("prodTerms").value
             .split(/\r?\n/)
             .map((line) => line.trim())
