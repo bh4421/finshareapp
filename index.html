@@ -1904,11 +1904,12 @@
                     : "background:#fef3c7;color:#b45309;";
                 const labelText = isSuccess ? "Success" : "Pending";
                 const amtText = "₹" + Number(w.amount || 0).toFixed(2);
+                const subMeta = [w.dateText || "", w.bankSummary || ""].filter(Boolean).join(" • ");
                 return `
                     <div class="detail-row">
                         <div>
                             <div style="font-weight:700;color:#0f172a;">${amtText}</div>
-                            <div style="font-size:11px;color:#64748b;">${escapeAttr(w.dateText || "")} • ${escapeAttr(w.bankSummary || "")}</div>
+                            <div style="font-size:11px;color:#64748b;">${escapeAttr(subMeta)}</div>
                         </div>
                         <span style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:8px;${badgeStyle}">${labelText}</span>
                     </div>
@@ -2198,7 +2199,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, addDoc, collection, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, setDoc, addDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
           apiKey: "AIzaSyAQe7Xl_TNHRRcn1993qQFnBFdvpbIb4wU",
@@ -2225,6 +2226,10 @@
             return String(val || "").trim().toUpperCase().replace(/^#/, "");
         }
 
+        function normalizePhone10(val) {
+            return String(val || "").replace(/\D/g, "").slice(-10);
+        }
+
         function getUserMatchTokens(uid, profile = {}) {
             const tokens = new Set();
             const addTok = (v) => {
@@ -2248,8 +2253,8 @@
             if (!record) return false;
 
             const recUid = String(record.userId || record.uid || "").trim();
-            if (uid && recUid && recUid === String(uid).trim()) {
-                return true;
+            if (uid && recUid) {
+                return recUid === String(uid).trim();
             }
 
             const tokens = getUserMatchTokens(uid, profile);
@@ -2258,8 +2263,7 @@
                 record.refCode,
                 record.referralCode,
                 record.partnerId,
-                record.code,
-                record.partnerInfo
+                record.code
             ]
                 .map(cleanCode)
                 .filter(Boolean);
@@ -2268,21 +2272,14 @@
                 return true;
             }
 
-            const serializedRecord = JSON.stringify(record).toUpperCase();
-            for (const tok of tokens) {
-                if (tok.length >= 4 && serializedRecord.includes(tok)) {
-                    return true;
-                }
-            }
-
             const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
             const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
             if (userEmail && recEmail && userEmail === recEmail) {
                 return true;
             }
 
-            const userPhone = String(profile.phone || profile.mobile || localStorage.getItem("userPhone") || "").replace(/\D/g, "").slice(-10);
-            const recPhone = String(record.partnerPhone || record.phone || record.mobile || "").replace(/\D/g, "").slice(-10);
+            const userPhone = normalizePhone10(profile.phone || profile.mobile || localStorage.getItem("userPhone") || "");
+            const recPhone = normalizePhone10(record.partnerPhone || record.phone || record.mobile || "");
             if (userPhone && recPhone && userPhone === recPhone) {
                 return true;
             }
@@ -2301,6 +2298,13 @@
             return Number(sum.toFixed(2));
         }
 
+        function getRecordSortTime(item) {
+            if (!item) return 0;
+            const raw = item.createdAt || item.updatedAt || item.dateText || "";
+            const ts = Date.parse(raw);
+            return Number.isFinite(ts) ? ts : 0;
+        }
+
         window.recalculateEarningsUI = function() {
             const uid = window.CURRENT_USER_ID;
             if (!uid) return;
@@ -2309,14 +2313,14 @@
             const myLeads = latestLeadItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
             const myWithdrawals = latestWithdrawItems.filter((item) => belongsToCurrentUser(item, uid, activeUserProfile));
 
-            myWithdrawals.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+            myWithdrawals.sort((a, b) => getRecordSortTime(b) - getRecordSortTime(a));
 
             if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
                 window.FINSHARE_WITHDRAWALS = myWithdrawals;
-            } else if (dashCache && Array.isArray(dashCache.withdrawals) && dashCache.withdrawals.length > 0) {
+            } else if (dashCache && Array.isArray(dashCache.withdrawals)) {
                 window.FINSHARE_WITHDRAWALS = dashCache.withdrawals;
             } else {
-                window.FINSHARE_WITHDRAWALS = myWithdrawals;
+                window.FINSHARE_WITHDRAWALS = [];
             }
             window.renderWithdrawalsList();
 
@@ -2347,18 +2351,27 @@
             let lifetimeTotalEarning = 0;
             if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
                 const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
-                lifetimeTotalEarning = Math.max(0, Number((availableBalance + withdrawnTotal).toFixed(2)));
+                lifetimeTotalEarning = Math.max(availableBalance + withdrawnTotal, confirmedSum);
             } else if (dashCache && Number(dashCache.lifetimeTotalEarning || 0) > 0) {
                 lifetimeTotalEarning = Number(dashCache.lifetimeTotalEarning || 0);
             } else if (Number(latestDbLifetime || 0) > 0) {
                 lifetimeTotalEarning = Number(latestDbLifetime || 0);
+            } else {
+                lifetimeTotalEarning = availableBalance;
             }
+            lifetimeTotalEarning = Number(lifetimeTotalEarning.toFixed(2));
 
-            const finalPending = pendingSum > 0
-                ? pendingSum
-                : (Number(latestDbPending || 0) > 0
-                    ? Number(latestDbPending || 0)
-                    : (!window.LEADS_SNAPSHOT_READY && dashCache ? Number(dashCache.finalPending || 0) : 0));
+            let finalPending = 0;
+            if (window.LEADS_SNAPSHOT_READY) {
+                finalPending = pendingSum;
+            } else if (pendingSum > 0) {
+                finalPending = pendingSum;
+            } else if (Number(latestDbPending || 0) > 0) {
+                finalPending = Number(latestDbPending || 0);
+            } else if (dashCache) {
+                finalPending = Number(dashCache.finalPending || 0);
+            }
+            finalPending = Number(finalPending.toFixed(2));
 
             applyEarningsNumbersToUI(totalLeads, availableBalance, lifetimeTotalEarning, finalPending);
 
