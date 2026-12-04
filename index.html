@@ -2230,6 +2230,10 @@
             return String(val || "").replace(/\D/g, "").slice(-10);
         }
 
+        function normalizeText(val) {
+            return String(val || "").trim().toLowerCase().replace(/\s+/g, " ");
+        }
+
         function getUserMatchTokens(uid, profile = {}) {
             const tokens = new Set();
             const addTok = (v) => {
@@ -2246,6 +2250,7 @@
             addTok(profile.partnerId);
             addTok(profile.code);
             addTok(profile.id);
+            addTok(document.getElementById("displayUserId")?.innerText || "");
             return tokens;
         }
 
@@ -2257,13 +2262,14 @@
                 return true;
             }
 
-            const currentUserEmail = String(
+            const currentUserEmail = normalizeText(
                 profile.email ||
                 auth.currentUser?.email ||
+                document.getElementById("accEmail")?.innerText ||
                 ""
-            ).trim().toLowerCase();
-            const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
-            if (currentUserEmail && recEmail && currentUserEmail === recEmail) {
+            );
+            const recEmail = normalizeText(record.partnerEmail || record.email || record.userEmail || "");
+            if (currentUserEmail && currentUserEmail !== "-" && recEmail && currentUserEmail === recEmail) {
                 return true;
             }
 
@@ -2282,18 +2288,24 @@
                 return true;
             }
 
-            const userPhone = normalizePhone10(profile.phone || profile.mobile || localStorage.getItem("userPhone") || "");
+            const userPhone = normalizePhone10(
+                profile.phone ||
+                profile.mobile ||
+                document.getElementById("accPhone")?.innerText ||
+                localStorage.getItem("userPhone") ||
+                ""
+            );
             const recPhone = normalizePhone10(record.partnerPhone || record.phone || record.mobile || "");
             if (userPhone && recPhone && userPhone === recPhone) {
                 return true;
             }
 
-            const currentUserName = String(
+            const currentUserName = normalizeText(
                 profile.name ||
                 document.getElementById("displayUserName")?.innerText ||
                 ""
-            ).trim().toLowerCase();
-            const recName = String(record.userName || record.name || "").trim().toLowerCase();
+            );
+            const recName = normalizeText(record.userName || record.name || "");
             if (currentUserName && recName && currentUserName === recName) {
                 return true;
             }
@@ -2369,13 +2381,14 @@
             const availableBalance = Number(latestDbBalance || 0);
 
             let lifetimeTotalEarning = 0;
+            const dbLife = Number(latestDbLifetime || 0);
             if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
                 const withdrawnTotal = getWithdrawnTotal(myWithdrawals);
-                lifetimeTotalEarning = Math.max(availableBalance + withdrawnTotal, confirmedSum);
+                lifetimeTotalEarning = Math.max(availableBalance + withdrawnTotal, confirmedSum, dbLife);
+            } else if (dbLife > 0) {
+                lifetimeTotalEarning = dbLife;
             } else if (dashCache && Number(dashCache.lifetimeTotalEarning || 0) > 0) {
                 lifetimeTotalEarning = Number(dashCache.lifetimeTotalEarning || 0);
-            } else if (Number(latestDbLifetime || 0) > 0) {
-                lifetimeTotalEarning = Number(latestDbLifetime || 0);
             } else {
                 lifetimeTotalEarning = availableBalance;
             }
@@ -2410,8 +2423,10 @@
             if (window.LEADS_SNAPSHOT_READY || totalLeads > 0) {
                 cacheUpdate.totalLeads = totalLeads;
             }
-            if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
+            if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0 || dbLife > 0) {
                 cacheUpdate.lifetimeTotalEarning = lifetimeTotalEarning;
+            }
+            if (window.WITHDRAWALS_SNAPSHOT_READY || myWithdrawals.length > 0) {
                 cacheUpdate.withdrawals = myWithdrawals;
             }
             writeCachedUserDash(uid, cacheUpdate);
@@ -2766,8 +2781,19 @@
                 });
                 latestLeadItems = items;
                 window.recalculateEarningsUI();
-            }, (err) => {
+            }, async (err) => {
                 console.error("Leads snapshot error:", err);
+                try {
+                    const fallbackSnap = await getDocs(collection(db, "leads"));
+                    const items = [];
+                    fallbackSnap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+                    if (items.length > 0) {
+                        window.LEADS_SNAPSHOT_READY = true;
+                        latestLeadItems = items;
+                        window.recalculateEarningsUI();
+                        return;
+                    }
+                } catch (e) {}
                 if (latestLeadItems.length > 0) {
                     window.recalculateEarningsUI();
                 }
@@ -2781,8 +2807,19 @@
                 });
                 latestWithdrawItems = items;
                 window.recalculateEarningsUI();
-            }, (err) => {
+            }, async (err) => {
                 console.error("Withdrawals snapshot error:", err);
+                try {
+                    const fallbackSnap = await getDocs(collection(db, "withdrawals"));
+                    const items = [];
+                    fallbackSnap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+                    if (items.length > 0) {
+                        window.WITHDRAWALS_SNAPSHOT_READY = true;
+                        latestWithdrawItems = items;
+                        window.recalculateEarningsUI();
+                        return;
+                    }
+                } catch (e) {}
                 if (latestWithdrawItems.length > 0) {
                     window.recalculateEarningsUI();
                 }
