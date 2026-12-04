@@ -181,8 +181,35 @@
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
 
+        const REF_STORAGE_KEYS = ["FINSHARE_GO_REF", "FINSHARE_LAST_REF", "FINSHARE_LAST_UID_V4"];
+
+        function readStoredRef() {
+            for (const k of REF_STORAGE_KEYS) {
+                try {
+                    const val = (sessionStorage.getItem(k) || localStorage.getItem(k) || "").trim();
+                    if (val) return val;
+                } catch (e) {}
+            }
+            return "";
+        }
+
+        function saveStoredRef(uid) {
+            const clean = String(uid || "").trim();
+            if (!clean) return;
+            for (const k of REF_STORAGE_KEYS) {
+                try {
+                    sessionStorage.setItem(k, clean);
+                    localStorage.setItem(k, clean);
+                } catch (e) {}
+            }
+        }
+
         const params = new URLSearchParams(window.location.search);
-        const refUid = (params.get("ref") || "").trim();
+        const rawQueryRef = (params.get("ref") || "").trim();
+        if (rawQueryRef) {
+            saveStoredRef(rawQueryRef);
+        }
+        const refUid = rawQueryRef || readStoredRef();
         let pid = (params.get("pid") || "").trim();
         const title = (params.get("title") || "Offer").trim();
         const rawUrl = (params.get("url") || "").trim();
@@ -439,10 +466,11 @@
 
             const now = new Date();
             const dateTimeMeta = formatLeadDateTime(now);
+            const activeRefUid = refUid || readStoredRef();
 
             const leadPayload = {
-                userId: refUid || "",
-                partnerCode: partnerMeta.partnerCode || "",
+                userId: activeRefUid || "",
+                partnerCode: partnerMeta.partnerCode || (activeRefUid ? "FS" + activeRefUid.slice(-4).toUpperCase() : ""),
                 partnerName: partnerMeta.partnerName || "",
                 partnerMobile: partnerMeta.partnerMobile || "",
                 partnerEmail: partnerMeta.partnerEmail || "",
