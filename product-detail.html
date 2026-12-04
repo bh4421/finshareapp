@@ -173,50 +173,51 @@
             color: #475569;
             line-height: 1.6;
         }
-        .desc-paragraph {
-            font-size: 13.5px;
-            color: #475569;
-            line-height: 1.6;
-            margin-bottom: 10px;
-        }
-        .desc-paragraph:last-child {
-            margin-bottom: 0;
-        }
-        .desc-subhead {
-            font-size: 13.5px;
-            font-weight: 700;
-            color: #0f172a;
-            margin: 12px 0 6px;
-        }
-        .desc-subhead:first-child {
-            margin-top: 0;
-        }
-        .desc-steps-list {
-            padding-left: 20px;
-            font-size: 13.5px;
-            color: #475569;
-            line-height: 1.6;
-            margin-top: 4px;
-            list-style-type: decimal;
-        }
-        .desc-steps-list li {
-            margin-bottom: 7px;
-            padding-left: 2px;
-        }
-        .desc-steps-list li:last-child {
-            margin-bottom: 0;
-        }
+
+        /* Terms & Product Details Matching Layout + Custom Space + Bold/Big-Bold */
+        .desc-bullet-list,
         .terms-list {
             padding-left: 18px;
             font-size: 13.5px;
             color: #475569;
             line-height: 1.6;
+            list-style-type: disc;
         }
+        .desc-bullet-list li,
         .terms-list li {
             margin-bottom: 7px;
         }
+        .desc-bullet-list li:last-child,
         .terms-list li:last-child {
             margin-bottom: 0;
+        }
+        .desc-bullet-list li.desc-spacer {
+            list-style: none;
+            height: 10px;
+            margin: 0;
+            padding: 0;
+        }
+        .desc-paragraph {
+            font-size: 13.5px;
+            color: #475569;
+            line-height: 1.6;
+            margin-bottom: 10px;
+            white-space: pre-line;
+        }
+        .desc-paragraph:last-child {
+            margin-bottom: 0;
+        }
+        .desc-blank-gap {
+            height: 10px;
+        }
+        .inline-bold {
+            font-weight: 700;
+            color: #0f172a;
+        }
+        .inline-big-bold {
+            font-size: 15.5px;
+            font-weight: 800;
+            color: #0f172a;
         }
 
         /* Fixed Bottom Action Bar */
@@ -627,6 +628,15 @@
                 .replace(/>/g, "&gt;");
         }
 
+        function formatInlineText(text) {
+            let safe = escapeAttr(text);
+            // ^^word^^ => thoda bada aur bold
+            safe = safe.replace(/\^\^([^^\r\n]+)\^\^/g, '<strong class="inline-big-bold">$1</strong>');
+            // **word** => normal bold
+            safe = safe.replace(/\*\*([^*\r\n]+)\*\*/g, '<strong class="inline-bold">$1</strong>');
+            return safe;
+        }
+
         function renderLogo(item) {
             const safeUrl = escapeAttr(item.logoUrl);
             const safeCode = escapeAttr(item.code || (item.title ? item.title.slice(0, 2).toUpperCase() : "FS"));
@@ -657,44 +667,43 @@
 
         function formatDescriptionHTML(rawDesc) {
             const sourceText = Array.isArray(rawDesc) ? rawDesc.join("\n") : String(rawDesc || "");
-            let text = sourceText.trim();
-            if (!text) return "";
+            const trimmed = sourceText.trim();
+            if (!trimmed) return "";
 
-            text = text
-                .replace(/^product\s*(overview|details)\s*[:\-]?\s*/i, "")
-                .replace(/\s+(How\s+It\s+Works)\s*[:\-]?\s*/gi, "\n$1\n")
-                .replace(/(?:^|\s)(\d+[.)])\s+/g, "\n$1 ");
+            const lines = trimmed.split(/\r?\n/);
+            const nonEmptyLines = lines.map((l) => l.trim()).filter(Boolean);
 
-            const lines = text
-                .split(/\r?\n/)
-                .map((l) => l.trim())
-                .filter(Boolean);
+            // Agar multiple lines hain toh Terms & Conditions jaisa bullet list + apni marzi ka blank space
+            if (nonEmptyLines.length > 1) {
+                let html = `<ul class="desc-bullet-list">`;
+                let pendingBlank = false;
 
-            let html = "";
-            let stepItems = [];
-
-            const flushSteps = () => {
-                if (stepItems.length) {
-                    html += `<ol class="desc-steps-list">${stepItems.map((s) => `<li>${escapeAttr(s)}</li>`).join("")}</ol>`;
-                    stepItems = [];
-                }
-            };
-
-            lines.forEach((line) => {
-                if (/^\d+[.)]\s+/.test(line)) {
-                    stepItems.push(line.replace(/^\d+[.)]\s+/, "").trim());
-                } else {
-                    flushSteps();
-                    if (/^(how\s+it\s+works|step\s+by\s+step\s+process|key\s+highlights)\s*[:\-]?$/i.test(line)) {
-                        html += `<div class="desc-subhead">${escapeAttr(line.replace(/[:\-]+$/, ""))}</div>`;
-                    } else {
-                        html += `<p class="desc-paragraph">${escapeAttr(line)}</p>`;
+                lines.forEach((line) => {
+                    const clean = line.trim();
+                    if (!clean) {
+                        pendingBlank = true;
+                        return;
                     }
-                }
-            });
+                    if (pendingBlank) {
+                        html += `<li class="desc-spacer"></li>`;
+                        pendingBlank = false;
+                    }
+                    const withoutPrefix = clean.replace(/^(?:[-*•]|\d+[.)])\s*/, "");
+                    html += `<li>${formatInlineText(withoutPrefix)}</li>`;
+                });
 
-            flushSteps();
-            return html;
+                html += `</ul>`;
+                return html;
+            }
+
+            // Single line/paragraph case (with optional blank gap support)
+            const parts = trimmed.split(/\r?\n\s*\r?\n/);
+            return parts
+                .map((p) => {
+                    if (!p.trim()) return `<div class="desc-blank-gap"></div>`;
+                    return `<p class="desc-paragraph">${formatInlineText(p.trim())}</p>`;
+                })
+                .join("");
         }
 
         function normalizeTermsList(terms) {
@@ -883,7 +892,7 @@
 
             const listEl = document.getElementById("detailTermsList");
             const termsArr = normalizeTermsList(item.terms);
-            listEl.innerHTML = termsArr.map((t) => `<li>${escapeAttr(t)}</li>`).join("");
+            listEl.innerHTML = termsArr.map((t) => `<li>${formatInlineText(t)}</li>`).join("");
 
             document.getElementById("copyLinkBtn").onclick = () => {
                 const trackedUrl = ensureRefReadyForAction(item);
