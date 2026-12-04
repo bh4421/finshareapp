@@ -2199,7 +2199,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, addDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, getDocs, setDoc, addDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
           apiKey: "AIzaSyAQe7Xl_TNHRRcn1993qQFnBFdvpbIb4wU",
@@ -2253,8 +2253,14 @@
             if (!record) return false;
 
             const recUid = String(record.userId || record.uid || "").trim();
-            if (uid && recUid) {
-                return recUid === String(uid).trim();
+            if (uid && recUid && recUid === String(uid).trim()) {
+                return true;
+            }
+
+            const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
+            const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
+            if (userEmail && recEmail && userEmail === recEmail) {
+                return true;
             }
 
             const tokens = getUserMatchTokens(uid, profile);
@@ -2269,12 +2275,6 @@
                 .filter(Boolean);
 
             if (recCodes.some((c) => tokens.has(c))) {
-                return true;
-            }
-
-            const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
-            const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
-            if (userEmail && recEmail && userEmail === recEmail) {
                 return true;
             }
 
