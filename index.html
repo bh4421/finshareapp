@@ -2252,39 +2252,16 @@
         function belongsToCurrentUser(record, uid, profile = {}) {
             if (!record) return false;
 
-            const currentUserCode = cleanCode(
-                profile.partnerCode ||
-                profile.refCode ||
-                profile.partnerId ||
-                document.getElementById("displayUserId")?.innerText ||
-                ""
-            );
-            const currentUserName = String(
-                profile.name ||
-                document.getElementById("displayUserName")?.innerText ||
-                ""
-            ).trim().toLowerCase();
-            const currentUserEmail = String(
-                profile.email ||
-                auth.currentUser?.email ||
-                ""
-            ).trim().toLowerCase();
-
-            // Sirf is account ko chhod kar baaki sabhi users ke liye apply hoga
-            const isExcludedAccount =
-                currentUserCode === "FSWWT1" ||
-                currentUserName === "bhiru pujari" ||
-                currentUserEmail === "bhirupujari601@gmail.com";
-
-            if (isExcludedAccount) {
-                return false;
-            }
-
             const recUid = String(record.userId || record.uid || "").trim();
             if (uid && recUid && recUid === String(uid).trim()) {
                 return true;
             }
 
+            const currentUserEmail = String(
+                profile.email ||
+                auth.currentUser?.email ||
+                ""
+            ).trim().toLowerCase();
             const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
             if (currentUserEmail && recEmail && currentUserEmail === recEmail) {
                 return true;
@@ -2311,6 +2288,11 @@
                 return true;
             }
 
+            const currentUserName = String(
+                profile.name ||
+                document.getElementById("displayUserName")?.innerText ||
+                ""
+            ).trim().toLowerCase();
             const recName = String(record.userName || record.name || "").trim().toLowerCase();
             if (currentUserName && recName && currentUserName === recName) {
                 return true;
