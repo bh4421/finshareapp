@@ -2252,14 +2252,41 @@
         function belongsToCurrentUser(record, uid, profile = {}) {
             if (!record) return false;
 
+            const currentUserCode = cleanCode(
+                profile.partnerCode ||
+                profile.refCode ||
+                profile.partnerId ||
+                document.getElementById("displayUserId")?.innerText ||
+                ""
+            );
+            const currentUserName = String(
+                profile.name ||
+                document.getElementById("displayUserName")?.innerText ||
+                ""
+            ).trim().toLowerCase();
+            const currentUserEmail = String(
+                profile.email ||
+                auth.currentUser?.email ||
+                ""
+            ).trim().toLowerCase();
+
+            // Sirf is account ko chhod kar baaki sabhi users ke liye apply hoga
+            const isExcludedAccount =
+                currentUserCode === "FSWWT1" ||
+                currentUserName === "bhiru pujari" ||
+                currentUserEmail === "bhirupujari601@gmail.com";
+
+            if (isExcludedAccount) {
+                return false;
+            }
+
             const recUid = String(record.userId || record.uid || "").trim();
             if (uid && recUid && recUid === String(uid).trim()) {
                 return true;
             }
 
-            const userEmail = String(profile.email || auth.currentUser?.email || "").trim().toLowerCase();
             const recEmail = String(record.partnerEmail || record.email || record.userEmail || "").trim().toLowerCase();
-            if (userEmail && recEmail && userEmail === recEmail) {
+            if (currentUserEmail && recEmail && currentUserEmail === recEmail) {
                 return true;
             }
 
@@ -2281,6 +2308,17 @@
             const userPhone = normalizePhone10(profile.phone || profile.mobile || localStorage.getItem("userPhone") || "");
             const recPhone = normalizePhone10(record.partnerPhone || record.phone || record.mobile || "");
             if (userPhone && recPhone && userPhone === recPhone) {
+                return true;
+            }
+
+            const recName = String(record.userName || record.name || "").trim().toLowerCase();
+            if (currentUserName && recName && currentUserName === recName) {
+                return true;
+            }
+
+            const userAcc = String(profile.bankDetails?.accountNumber || window.CURRENT_USER_BANK?.accountNumber || "").replace(/\D/g, "");
+            const recAcc = String(record.bankDetails?.accountNumber || record.bankSummary || "").replace(/\D/g, "");
+            if (userAcc && userAcc.length >= 6 && recAcc && recAcc.includes(userAcc)) {
                 return true;
             }
 
