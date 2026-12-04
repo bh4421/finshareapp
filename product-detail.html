@@ -436,7 +436,7 @@
                         <div class="partner-name-txt" id="popupPartnerName">FinShare Partner</div>
                         <div class="partner-sub-txt" id="popupPartnerContact">Partner Referral Link</div>
                     </div>
-                    <span class="partner-id-pill" id="popupPartnerCode">ID: #FS8892</span>
+                    <span class="partner-id-pill" id="popupPartnerCode">ID: PARTNER</span>
                 </div>
 
                 <div class="share-modal-actions">
@@ -563,13 +563,38 @@
             }
         };
 
-        window.CURRENT_USER_ID = null;
+        const REF_STORAGE_KEYS = ["FINSHARE_LAST_REF", "FINSHARE_LAST_UID_V4"];
+
+        function readCachedRef() {
+            for (const k of REF_STORAGE_KEYS) {
+                try {
+                    const v = (localStorage.getItem(k) || sessionStorage.getItem(k) || "").trim();
+                    if (v) return v;
+                } catch (e) {}
+            }
+            return "";
+        }
+
+        function persistRef(uid) {
+            const clean = String(uid || "").trim();
+            if (!clean) return;
+            window.CURRENT_USER_ID = clean;
+            for (const k of REF_STORAGE_KEYS) {
+                try {
+                    localStorage.setItem(k, clean);
+                    sessionStorage.setItem(k, clean);
+                } catch (e) {}
+            }
+        }
+
+        const initialCachedRef = readCachedRef();
+        window.CURRENT_USER_ID = initialCachedRef || null;
         window.CURRENT_PRODUCT = null;
         window.PARTNER_INFO = {
             name: localStorage.getItem("userName") || "FinShare Partner",
-            code: "",
+            code: initialCachedRef ? "#FS" + initialCachedRef.slice(-4).toUpperCase() : "",
             mobile: localStorage.getItem("userPhone") || "",
-            email: ""
+            email: localStorage.getItem("userEmail") || ""
         };
 
         function goBackSmart() {
@@ -696,25 +721,51 @@
             ];
         }
 
+        function resolveActiveRef() {
+            if (window.CURRENT_USER_ID && String(window.CURRENT_USER_ID).trim()) {
+                return String(window.CURRENT_USER_ID).trim();
+            }
+            const cached = readCachedRef();
+            if (cached) {
+                window.CURRENT_USER_ID = cached;
+                return cached;
+            }
+            return "";
+        }
+
         function getPartnerCode() {
+            const ref = resolveActiveRef();
             if (window.PARTNER_INFO.code) return window.PARTNER_INFO.code;
-            if (window.CURRENT_USER_ID) return "#FS" + window.CURRENT_USER_ID.slice(-4).toUpperCase();
+            if (ref) return "#FS" + ref.slice(-4).toUpperCase();
             return "PARTNER";
         }
 
         function buildTrackedShareUrl(item) {
-            const baseUrl = item.shareUrl || "https://finshareapp.in";
-            const uid = window.CURRENT_USER_ID || "";
+            const baseUrl = (item && item.shareUrl) || "https://finshareapp.in";
+            const ref = resolveActiveRef();
+            const pid = (item && item.id) || new URLSearchParams(window.location.search).get("id") || "";
 
             try {
                 const goUrl = new URL("go.html", window.location.origin + window.location.pathname.replace(/[^/]*$/, ""));
-                if (uid) goUrl.searchParams.set("ref", uid);
-                if (item.id) goUrl.searchParams.set("pid", item.id);
+                if (ref) goUrl.searchParams.set("ref", ref);
+                if (pid) goUrl.searchParams.set("pid", pid);
                 return goUrl.toString();
             } catch (e) {
                 const sep = baseUrl.includes("?") ? "&" : "?";
-                return uid ? `${baseUrl}${sep}ref=${encodeURIComponent(uid)}` : baseUrl;
+                const parts = [];
+                if (ref) parts.push(`ref=${encodeURIComponent(ref)}`);
+                if (pid) parts.push(`pid=${encodeURIComponent(pid)}`);
+                return parts.length ? `${baseUrl}${sep}${parts.join("&")}` : baseUrl;
             }
+        }
+
+        function ensureRefReadyForAction(item) {
+            const ref = resolveActiveRef();
+            if (!ref) {
+                showToast("Partner ID sync ho rahi hai, 1 second baad try karein.");
+                return null;
+            }
+            return buildTrackedShareUrl(item);
         }
 
         async function copyTrackedLink(textToCopy) {
@@ -751,6 +802,20 @@
             }
         }
 
+        function triggerDirectShare(item) {
+            const activeItem = item || window.CURRENT_PRODUCT;
+            if (!activeItem) return;
+            const trackedUrl = ensureRefReadyForAction(activeItem);
+            if (!trackedUrl) return;
+
+            const shareText = `${activeItem.title} - ${activeItem.profitText}\nJoin here: ${trackedUrl}`;
+            if (navigator.share) {
+                navigator.share({ title: activeItem.title, text: shareText }).catch(() => {});
+            } else {
+                window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, "_blank");
+            }
+        }
+
         function syncSharePopupUI(item) {
             if (!item) return;
             const pCode = getPartnerCode();
@@ -765,19 +830,13 @@
                 : "Partner Referral Link";
             document.getElementById("popupPartnerCode").innerText = `ID: ${pCode}`;
 
-            const trackedUrl = buildTrackedShareUrl(item);
-            const shareText = `${item.title} - ${item.profitText}\nJoin here: ${trackedUrl}`;
-
             document.getElementById("popupShareNowBtn").onclick = () => {
-                if (navigator.share) {
-                    navigator.share({ title: item.title, text: shareText }).catch(() => {});
-                } else {
-                    window.open(`https://wa.me/?text=${encodeURIComponent(shareText)}`, "_blank");
-                }
+                triggerDirectShare(item);
             };
 
             document.getElementById("popupCopyLinkBtn").onclick = () => {
-                copyTrackedLink(buildTrackedShareUrl(item));
+                const trackedUrl = ensureRefReadyForAction(item);
+                if (trackedUrl) copyTrackedLink(trackedUrl);
             };
         }
 
@@ -827,7 +886,8 @@
             listEl.innerHTML = termsArr.map((t) => `<li>${escapeAttr(t)}</li>`).join("");
 
             document.getElementById("copyLinkBtn").onclick = () => {
-                copyTrackedLink(buildTrackedShareUrl(item));
+                const trackedUrl = ensureRefReadyForAction(item);
+                if (trackedUrl) copyTrackedLink(trackedUrl);
             };
 
             syncSharePopupUI(item);
@@ -893,18 +953,31 @@
                 window.location.href = "login.html";
                 return;
             }
-            window.CURRENT_USER_ID = user.uid;
+            persistRef(user.uid);
             window.PARTNER_INFO.code = "#FS" + user.uid.slice(-4).toUpperCase();
             window.PARTNER_INFO.name = user.displayName || window.PARTNER_INFO.name || "FinShare Partner";
             window.PARTNER_INFO.email = user.email || "";
+
+            if (window.CURRENT_PRODUCT) {
+                syncSharePopupUI(window.CURRENT_PRODUCT);
+            }
 
             try {
                 const uSnap = await getDoc(doc(db, "users", user.uid));
                 if (uSnap.exists()) {
                     const uData = uSnap.data();
-                    if (uData.name) window.PARTNER_INFO.name = uData.name;
-                    if (uData.phone) window.PARTNER_INFO.mobile = uData.phone;
-                    if (uData.email) window.PARTNER_INFO.email = uData.email;
+                    if (uData.name) {
+                        window.PARTNER_INFO.name = uData.name;
+                        try { localStorage.setItem("userName", uData.name); } catch (e) {}
+                    }
+                    if (uData.phone) {
+                        window.PARTNER_INFO.mobile = uData.phone;
+                        try { localStorage.setItem("userPhone", uData.phone); } catch (e) {}
+                    }
+                    if (uData.email) {
+                        window.PARTNER_INFO.email = uData.email;
+                        try { localStorage.setItem("userEmail", uData.email); } catch (e) {}
+                    }
                 }
             } catch (e) {}
 
